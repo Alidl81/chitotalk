@@ -25,6 +25,12 @@ services:
       - /opt/chitotalk-state/secrets.env
     environment:
       MATRIX_BASE_URL: http://synapse:8008
+      LIVEKIT_INTERNAL_URL: http://livekit:7880
+      BOT_SERVICE_URL: http://soundbot:18082
+    depends_on:
+      - livekit
+      - soundbot
+      - synapse
     security_opt:
       - no-new-privileges:true
   synapse:
@@ -65,5 +71,34 @@ services:
       - "17882:17882/udp"
     volumes:
       - /opt/chitotalk-state/livekit.yaml:/run/chitotalk/livekit.yaml:ro
+      - /opt/chitotalk-state/tls.crt:/run/chitotalk/tls.crt:ro
+      - /opt/chitotalk-state/tls.key:/run/chitotalk/tls.key:ro
+    security_opt:
+      - no-new-privileges:true
+  coturn:
+    image: coturn/coturn:4.19.2-r0
+    restart: unless-stopped
+    network_mode: host
+    user: "65534:65534"
+    command: ["-c", "/etc/coturn/turnserver.conf", "--log-file=stdout"]
+    volumes:
+      - /opt/chitotalk-state/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - /opt/chitotalk-state/coturn/tls.crt:/etc/coturn/tls.crt:ro
+      - /opt/chitotalk-state/coturn/tls.key:/etc/coturn/tls.key:ro
+    security_opt:
+      - no-new-privileges:true
+  soundbot:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.bot
+    restart: unless-stopped
+    env_file:
+      - /opt/chitotalk-state/bot.env
+    environment:
+      LIVEKIT_URL: ws://livekit:7880
+    depends_on:
+      - livekit
+    expose:
+      - "18082"
     security_opt:
       - no-new-privileges:true

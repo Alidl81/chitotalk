@@ -1,0 +1,8 @@
+FROM python:3.12-slim
+WORKDIR /app
+COPY backend/bot-requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && useradd --system --uid 10002 --no-create-home bot
+COPY backend/bot_contract.py ./bot_contract.py
+COPY backend/bot_service.py ./bot_service.py
+USER 10002:10002
+CMD ["uvicorn", "bot_service:app", "--host", "0.0.0.0", "--port", "18082", "--no-access-log", "--log-level", "warning"]
