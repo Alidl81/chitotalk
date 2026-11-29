@@ -1,8 +1,6 @@
-"""Matrix-backed voice authorization and ephemeral registered-bot key handoff.
+"""Matrix-backed invite registration, voice authorization and bot control.
 
-No passwords or chat messages are handled here. For an explicit voice-bot start,
-the room key passes through this process only long enough for a one-time handoff
-to the private soundboard service; it is not persisted or logged.
+Signup credentials are forwarded only to the private Synapse service.
 """
 import base64
 import hashlib
@@ -10,7 +8,6 @@ import hmac
 import json
 import os
 import re
-import secrets
 import time
 from urllib.parse import quote, urlparse
 
@@ -18,6 +15,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from backend.bot_contract import BOT_REGISTRY, BotManifest, bot_identity, get_bot, manifest_payload
 
@@ -28,6 +26,8 @@ MATRIX_BASE = os.getenv('MATRIX_BASE_URL', '').rstrip('/')
 LK_KEY = os.getenv('LIVEKIT_API_KEY', '')
 LK_SECRET = os.getenv('LIVEKIT_API_SECRET', '')
 LK_URL = os.getenv('LIVEKIT_PUBLIC_URL', '')
+SIGNUP_CODE = os.getenv('CHITOTALK_SIGNUP_CODE', '')
+REGISTRATION_SECRET = os.getenv('SYNAPSE_REGISTRATION_SECRET', '')
 LK_INTERNAL_URL = os.getenv('LIVEKIT_INTERNAL_URL', '').rstrip('/')
 BOT_SERVICE_URL = os.getenv('BOT_SERVICE_URL', '').rstrip('/')
 BOT_INTERNAL_SECRET = os.getenv('BOT_INTERNAL_SECRET', '')
@@ -44,7 +44,7 @@ app.add_middleware(
 )
 
 def validate_config():
-    if not all((ORIGIN, MATRIX_BASE, LK_KEY, LK_SECRET, LK_URL)):
+    if not all((ORIGIN, MATRIX_BASE, LK_KEY, LK_SECRET, LK_URL, SIGNUP_CODE, REGISTRATION_SECRET)):
         raise RuntimeError('Missing required ChitoTalk configuration')
     origin = urlparse(ORIGIN)
     if origin.scheme not in ('https', 'http') or not origin.netloc or origin.path or origin.query or origin.fragment:
@@ -61,6 +61,8 @@ def validate_config():
         raise RuntimeError('WSS is required in production')
     if len(LK_SECRET) < 32:
         raise RuntimeError('LiveKit secret must be at least 32 characters')
+    if len(SIGNUP_CODE) < 24 or len(REGISTRATION_SECRET) < 24:
+        raise RuntimeError('Signup code and registration secret must be at least 24 characters')
     bot_values = (LK_INTERNAL_URL, BOT_SERVICE_URL, BOT_INTERNAL_SECRET)
     if any(bot_values) and not all(bot_values):
         raise RuntimeError('Incomplete ChitoBot service configuration')
@@ -98,9 +100,23 @@ async def response_security(request: Request, call_next):
     response.headers['Referrer-Policy'] = 'no-referrer'
     return response
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # Validation messages must never echo password or invitation code inputs.
+    return JSONResponse({'detail':'Invalid request'}, status_code=422,
+                        headers={'Cache-Control':'no-store'})
+
+class SignupRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    username: str = Field(min_length=3, max_length=24)
+    display_name: str = Field(min_length=1, max_length=48)
+    password: str = Field(min_length=8, max_length=128)
+    invite_code: str = Field(min_length=1, max_length=256)
+
 class VoiceRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     room_id: str = Field(min_length=4, max_length=255)
+    display_name: str = Field(default='', max_length=48)
 
 class VoiceBotActionRequest(VoiceRequest):
     bot_id: str = Field(min_length=1, max_length=32, pattern=r'^[a-z][a-z0-9-]{0,31}$')
@@ -110,7 +126,6 @@ class BotRoomRequest(VoiceRequest):
     bot_id: str = Field(min_length=1, max_length=32, pattern=r'^[a-z][a-z0-9-]{0,31}$')
 
 class BotStartRequest(BotRoomRequest):
-    key: str = Field(min_length=64, max_length=64, pattern=r'^[a-fA-F0-9]{64}$')
     announcement_event_id: str = Field(min_length=2, max_length=255)
 
 consumed_bot_announcements: dict[str, float] = {}
@@ -118,12 +133,15 @@ consumed_bot_announcements: dict[str, float] = {}
 def base64url(data):
     return base64.urlsafe_b64encode(data).rstrip(b'=').decode('ascii')
 
-def create_livekit_token(user_id, device_id, matrix_room_id):
+def create_livekit_token(user_id, device_id, matrix_room_id, display_name=''):
     now = int(time.time())
     # Avoid exposing room IDs or user IDs to the media server directly.
     room = 'matrix_' + hashlib.sha256(matrix_room_id.encode()).hexdigest()
     identity = 'device_' + hashlib.sha256((user_id+'\0'+device_id).encode()).hexdigest()
-    payload = {'iss':LK_KEY, 'sub':identity, 'nbf':now-5, 'exp':now+120,
+    safe_name = ''.join(ch for ch in str(display_name).strip() if ord(ch) >= 32 and ord(ch) != 127)[:48]
+    if not safe_name:
+        safe_name = user_id.split(':', 1)[0].removeprefix('@')[:48] or 'ChitoTalk user'
+    payload = {'iss':LK_KEY, 'sub':identity, 'name':safe_name, 'nbf':now-5, 'exp':now+120,
                'video':{'roomJoin':True, 'room':room, 'canPublish':True, 'canSubscribe':True,
                         'canPublishData':False, 'canPublishSources':['microphone'],
                         'roomAdmin':False, 'roomRecord':False}}
@@ -227,12 +245,10 @@ async def require_voice_participant(room_name, user_id, device_id):
     if not any(isinstance(participant, dict) and participant.get('identity') == identity for participant in participants):
         raise HTTPException(403, 'Join the voice room before starting a bot')
 
-async def internal_bot_request(path, payload, *, handoff=None):
+async def internal_bot_request(path, payload):
     if not bot_service_enabled():
         raise HTTPException(503, 'Server voice-bot runtime is not configured')
     headers = {'Authorization': 'Bearer ' + BOT_INTERNAL_SECRET}
-    if handoff:
-        headers['X-ChitoTalk-Key-Handoff'] = handoff
     try:
         async with httpx.AsyncClient(base_url=BOT_SERVICE_URL, timeout=6, follow_redirects=False, trust_env=False) as client:
             response = await client.post(path, headers=headers, json=payload)
@@ -297,16 +313,6 @@ async def authorize_matrix_room(room_id, authorization):
             joined=member_data.get('joined')
             if not isinstance(joined,dict) or user_id not in joined:
                 raise HTTPException(403,'Not a member of this room')
-            encryption=await client.get(f'/_matrix/client/v3/rooms/{room_path}/state/m.room.encryption',headers=headers)
-            if encryption.status_code in (401,403,404):
-                raise HTTPException(403,'An encrypted Matrix room is required')
-            if encryption.status_code != 200:
-                raise HTTPException(503,'Matrix room state unavailable')
-            encryption_data=encryption.json()
-            if not isinstance(encryption_data,dict):
-                raise HTTPException(503,'Matrix room state unavailable')
-            if encryption_data.get('algorithm') != 'm.megolm.v1.aes-sha2':
-                raise HTTPException(403,'An encrypted Matrix room is required')
             rules=await client.get(f'/_matrix/client/v3/rooms/{room_path}/state/m.room.join_rules',headers=headers)
             if rules.status_code in (401,403,404):
                 raise HTTPException(403,'An invite-only Matrix room is required')
@@ -321,9 +327,9 @@ async def authorize_matrix_room(room_id, authorization):
         raise HTTPException(503,'Matrix authorization unavailable')
     return user_id, device_id, room_id, token
 
-async def verify_bot_announcement(room_id, event_id, token, user_id):
+async def verify_bot_announcement(room_id, event_id, token, user_id, bot_id):
     if not event_id.startswith('$') or any(ord(c)<33 for c in event_id):
-        raise HTTPException(422, 'Encrypted room announcement required')
+        raise HTTPException(422, 'Room announcement required')
     headers = {'Authorization': 'Bearer ' + token}
     room_path = quote(room_id, safe='')
     event_path = quote(event_id, safe='')
@@ -334,7 +340,7 @@ async def verify_bot_announcement(room_id, event_id, token, user_id):
     except httpx.RequestError:
         raise HTTPException(503, 'Matrix announcement check unavailable')
     if response.status_code in (401, 403, 404):
-        raise HTTPException(403, 'A recent encrypted room announcement is required')
+        raise HTTPException(403, 'A recent room announcement is required')
     if response.status_code != 200:
         raise HTTPException(503, 'Matrix announcement check unavailable')
     try:
@@ -345,10 +351,13 @@ async def verify_bot_announcement(room_id, event_id, token, user_id):
     timestamp = event.get('origin_server_ts') if isinstance(event, dict) else None
     content = event.get('content') if isinstance(event, dict) else None
     if (not isinstance(event, dict) or event.get('event_id') != event_id or event.get('room_id') != room_id
-            or event.get('sender') != user_id or event.get('type') != 'm.room.encrypted'
-            or not isinstance(content, dict) or content.get('algorithm') != 'm.megolm.v1.aes-sha2'
+            or event.get('sender') != user_id or event.get('type') != 'm.room.message'
+            or not isinstance(content, dict) or content.get('msgtype') != 'm.notice'
+            or content.get('org.chitotalk.bot_id') != bot_id
+            or content.get('org.chitotalk.action') != 'start'
+            or not isinstance(content.get('body'), str) or not content.get('body').strip()
             or not isinstance(timestamp, int) or timestamp > now_ms + 5000 or now_ms - timestamp > 120_000):
-        raise HTTPException(403, 'A recent encrypted room announcement is required')
+        raise HTTPException(403, 'A recent room announcement is required')
     expired = [used for used, deadline in consumed_bot_announcements.items() if deadline <= time.monotonic()]
     for used in expired:
         consumed_bot_announcements.pop(used, None)
@@ -363,10 +372,54 @@ def health():
     # Process liveness only; this does not guarantee homeserver or voice availability.
     return {'status':'ok'}
 
+@app.post('/api/auth/register', status_code=201)
+async def register(data: SignupRequest):
+    # Synapse alone stores password hashes. The shared secret stays server-side.
+    try:
+        invite_bytes = data.invite_code.encode('utf-8')
+        password_bytes = data.password.encode('utf-8')
+    except UnicodeError:
+        raise HTTPException(422,'Invalid request')
+    if not hmac.compare_digest(invite_bytes, SIGNUP_CODE.encode('utf-8')):
+        raise HTTPException(403,'Unable to register')
+    if not re.fullmatch(r'[a-z][a-z0-9._-]{2,23}', data.username):
+        raise HTTPException(422,'Invalid request')
+    name=data.display_name.strip()
+    if not name or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        raise HTTPException(422,'Invalid request')
+    if '\x00' in data.password or len(password_bytes) > 512:
+        raise HTTPException(422,'Invalid request')
+    transport = getattr(app.state, 'matrix_transport', None)
+    try:
+        async with httpx.AsyncClient(base_url=MATRIX_BASE, timeout=10,
+                                     follow_redirects=False, transport=transport,
+                                     trust_env=False) as client:
+            result=await client.get('/_synapse/admin/v1/register')
+            if result.status_code != 200:
+                raise HTTPException(503,'Registration unavailable')
+            nonce_data=result.json()
+            nonce=nonce_data.get('nonce') if isinstance(nonce_data,dict) else None
+            if not isinstance(nonce,str) or not nonce or len(nonce)>512 or '\x00' in nonce:
+                raise HTTPException(503,'Registration unavailable')
+            message=(nonce+'\x00'+data.username+'\x00'+data.password+'\x00notadmin').encode('utf-8')
+            mac=hmac.new(REGISTRATION_SECRET.encode('utf-8'), message, hashlib.sha1).hexdigest()
+            result=await client.post('/_synapse/admin/v1/register',json={
+                'nonce':nonce,'username':data.username,'displayname':name,
+                'password':data.password,'admin':False,'mac':mac,
+            })
+            # Synapse can return a fresh access token; do not forward its body.
+            if result.status_code in (400, 409):
+                raise HTTPException(409,'Unable to register')
+            if result.status_code not in (200, 201):
+                raise HTTPException(503,'Registration unavailable')
+    except (httpx.RequestError, ValueError, TypeError, UnicodeError):
+        raise HTTPException(503,'Registration unavailable')
+    return {'ok': True}
+
 @app.post('/api/voice/token')
 async def voice_token(data: VoiceRequest, authorization: str | None = Header(default=None)):
     user_id, device_id, room_id, _ = await authorize_matrix_room(data.room_id, authorization)
-    return {'url': LK_URL, 'token': create_livekit_token(user_id,device_id,room_id),
+    return {'url': LK_URL, 'token': create_livekit_token(user_id,device_id,room_id,data.display_name),
             'ice_servers': create_turn_ice_servers(user_id, device_id)}
 
 @app.post('/api/voice/bots/catalog')
@@ -385,21 +438,15 @@ async def start_registered_bot(bot_id: str, data: BotStartRequest, authorization
     user_id, device_id, room_id, matrix_token = await authorize_matrix_room(data.room_id, authorization)
     room_name = livekit_room_name(room_id)
     await require_voice_participant(room_name, user_id, device_id)
-    await verify_bot_announcement(room_id, data.announcement_event_id, matrix_token, user_id)
-    handoff = secrets.token_urlsafe(32)
+    await verify_bot_announcement(room_id, data.announcement_event_id, matrix_token, user_id, bot_id)
     payload = {
         'room': room_name,
         'bot_id': manifest.id,
         'identity': livekit_bot_identity(manifest.id, room_name),
         'url': LK_INTERNAL_URL.replace('http://', 'ws://', 1).replace('https://', 'wss://', 1),
         'token': create_bot_token(room_name, manifest),
-        'key': data.key.lower(),
     }
-    data.key = ''
-    try:
-        return await internal_bot_request('/internal/start', payload, handoff=handoff)
-    finally:
-        payload['key'] = ''
+    return await internal_bot_request('/internal/start', payload)
 
 @app.post('/api/voice/bots/{bot_id}/stop')
 async def stop_registered_bot(bot_id: str, data: BotRoomRequest, authorization: str | None = Header(default=None)):

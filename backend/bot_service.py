@@ -1,19 +1,17 @@
 """Internal voice-bot runtime implementing the code-defined bot contract.
 
-This service is reachable only on the private Docker network. It accepts a
-single-use key handoff from the authorization API, keeps no room-key database,
-and starts only registered adapters. Every adapter inherits the publish-only,
-no-subscribe LiveKit lifecycle; client media never enters this service.
+This service is reachable only on the private Docker network. It receives no
+client audio keys, keeps no room-key database, and starts only registered
+adapters. Every adapter inherits the publish-only, no-subscribe LiveKit
+lifecycle; client media never enters this service.
 """
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import hmac
 import math
 import os
 import re
-import secrets
 import struct
 import time
 from dataclasses import dataclass, field
@@ -29,8 +27,6 @@ SAMPLE_RATE = 48_000
 FRAME_SAMPLES = 960  # 20 ms at 48 kHz
 HEARTBEAT_TIMEOUT = 45
 MAX_SESSION_SECONDS = 30 * 60
-HANDOFF_TTL = 30
-MAX_HANDOFFS = 4096
 ROOM_RE = re.compile(r'^matrix_[a-f0-9]{64}$')
 IDENTITY_RE = re.compile(r'^bot_[a-z][a-z0-9-]{0,31}_[a-f0-9]{64}$')
 
@@ -44,7 +40,6 @@ class StartRequest(BaseModel):
     identity: str = Field(min_length=70, max_length=102)
     url: str = Field(min_length=8, max_length=512)
     token: str = Field(min_length=32, max_length=4096)
-    key: str = Field(min_length=64, max_length=64)
 
 
 class RoomRequest(BaseModel):
@@ -75,7 +70,6 @@ class BotSession:
 sessions: dict[tuple[str, str], BotSession] = {}
 starting_sessions: dict[tuple[str, str], asyncio.Event] = {}
 sessions_lock = asyncio.Lock()
-used_handoffs: dict[str, float] = {}
 
 
 def check_internal(authorization: str | None) -> None:
@@ -96,21 +90,6 @@ def check_room(room: str, bot_id: str, identity: str | None = None) -> None:
     expected_identity = bot_identity(manifest.id, room)
     if identity is not None and (not IDENTITY_RE.fullmatch(identity) or identity != expected_identity):
         raise HTTPException(422, 'Invalid bot identity')
-
-
-def consume_handoff(handoff: str | None) -> None:
-    if not handoff or len(handoff) != 43 or not re.fullmatch(r'[A-Za-z0-9_-]{43}', handoff):
-        raise HTTPException(403, 'One-time key handoff required')
-    now = time.monotonic()
-    expired = [key for key, deadline in used_handoffs.items() if deadline <= now]
-    for key in expired:
-        used_handoffs.pop(key, None)
-    marker = hashlib.sha256(handoff.encode()).hexdigest()
-    if marker in used_handoffs:
-        raise HTTPException(409, 'Handoff already consumed')
-    if len(used_handoffs) >= MAX_HANDOFFS:
-        raise HTTPException(503, 'Handoff capacity unavailable')
-    used_handoffs[marker] = now + HANDOFF_TTL
 
 
 async def stop_session(room: str, bot_id: str) -> bool:
@@ -216,50 +195,34 @@ validate_registry(BOT_REGISTRY, BOT_ADAPTERS)
 async def start_bot(
     data: StartRequest,
     authorization: str | None = Header(default=None),
-    x_chitotalk_key_handoff: str | None = Header(default=None),
 ):
     check_internal(authorization)
     check_room(data.room, data.bot_id, data.identity)
-    consume_handoff(x_chitotalk_key_handoff)
-    if not re.fullmatch(r'[a-f0-9]{64}', data.key):
-        raise HTTPException(422, 'Invalid voice key')
     manifest = get_bot(data.bot_id)
     if 'audio.publish' not in manifest.capabilities:
-        data.key = ''
         raise HTTPException(403, 'Bot lacks the required audio.publish capability')
     adapter = BOT_ADAPTERS.get(manifest.id)
     if adapter is None:
-        data.key = ''
         raise HTTPException(503, 'Registered bot handler is unavailable')
     session_key = (data.room, data.bot_id)
     starting = asyncio.Event()
     async with sessions_lock:
         if session_key in sessions:
-            data.key = ''
             return {'active': True}
         if session_key in starting_sessions:
-            data.key = ''
             raise HTTPException(409, 'Soundboard is already starting')
         starting_sessions[session_key] = starting
 
     try:
-        # The SDK gets the same UTF-8 passphrase bytes as the JS ExternalE2EEKeyProvider.
-        # Clear Python request references immediately after handing it to the SDK.
-        key_buffer = bytearray(data.key.encode('utf-8'))
-        data.key = ''
-        e2ee = rtc.E2EEOptions(
-            key_provider_options=rtc.KeyProviderOptions(shared_key=bytes(key_buffer))
-        )
-        for i in range(len(key_buffer)):
-            key_buffer[i] = 0
-        del key_buffer
         room = rtc.Room()
         source = rtc.AudioSource(sample_rate=SAMPLE_RATE, num_channels=1, queue_size_ms=500)
         track = rtc.LocalAudioTrack.create_audio_track('ChitoBot soundboard', source)
         if starting.is_set():
             await source.aclose()
             return {'active': False}
-        await room.connect(data.url, data.token, rtc.RoomOptions(auto_subscribe=False, encryption=e2ee))
+        # Leave room encryption unset so LiveKit/WebRTC uses its regular
+        # transport security defaults (DTLS-SRTP).
+        await room.connect(data.url, data.token, rtc.RoomOptions(auto_subscribe=False))
         if starting.is_set():
             await room.disconnect()
             await source.aclose()
@@ -296,11 +259,6 @@ async def start_bot(
                 pass
         raise HTTPException(503, 'Soundboard could not join the voice room')
     finally:
-        # Drop Python references; the SDK retains only the live E2EE key required
-        # to encrypt this participant's outbound frames.
-        if 'e2ee' in locals():
-            del e2ee
-        data.key = ''
         async with sessions_lock:
             if starting_sessions.get(session_key) is starting:
                 starting_sessions.pop(session_key, None)
