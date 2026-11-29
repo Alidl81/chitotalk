@@ -16,9 +16,9 @@ test('refuses to send when crypto has not confirmed room encryption', async () =
   assert.equal(calls, 0);
 });
 
-test('sends only after joined room encryption is confirmed', async () => {
-  const sent = [];
-  const client = { getCrypto: () => ({ isEncryptionEnabledInRoom: async () => true }), getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => true }), sendTextMessage: (...args) => sent.push(args) };
-  await sendEncryptedMessage(client, '!room:example.org', 'hello');
-  assert.deepEqual(sent, [['!room:example.org', 'hello']]);
+test('refuses to send until a trusted Matrix session is active', async () => {
+  let calls = 0;
+  const client = { getCrypto: () => ({ isEncryptionEnabledInRoom: async () => true }), getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => true }), sendTextMessage: () => calls++ };
+  await assert.rejects(sendEncryptedMessage(client, '!room:example.org', 'hello'), /نشست امن Matrix فعال نیست/);
+  assert.equal(calls, 0);
 });
