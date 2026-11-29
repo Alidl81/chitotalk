@@ -5,7 +5,7 @@ umask 077
 # This bootstrap intentionally fails closed until the application has passed
 # security and end-to-end integration review. It never touches ports 80/443.
 if [[ "${CHITOTALK_ALLOW_EXPERIMENTAL:-}" != 1 ]]; then
-  printf '%s\n' 'Experimental build: production installation is disabled. Audio E2EE and integration have not been verified.' >&2
+  printf '%s\n' 'Experimental build: production installation is disabled. Real-world signup, desktop, and voice integration have not been verified.' >&2
   exit 1
 fi
 [[ $EUID == 0 ]] || { echo 'Run as root.' >&2; exit 1; }
@@ -69,6 +69,7 @@ lk_key="CT$(openssl rand -hex 12)"
 lk_secret=$(openssl rand -hex 32)
 db_password=$(openssl rand -hex 32)
 registration_secret=$(openssl rand -hex 32)
+signup_code=$(openssl rand -hex 24)
 bot_secret=$(openssl rand -hex 32)
 turn_secret=$(openssl rand -hex 32)
 cat > "$state/secrets.env" <<EOF
@@ -76,6 +77,8 @@ CHITOTALK_PUBLIC_ORIGIN=https://$DOMAIN:10443
 LIVEKIT_API_KEY=$lk_key
 LIVEKIT_API_SECRET=$lk_secret
 LIVEKIT_PUBLIC_URL=wss://$DOMAIN:10443
+SYNAPSE_REGISTRATION_SECRET=$registration_secret
+CHITOTALK_SIGNUP_CODE=$signup_code
 LIVEKIT_INTERNAL_URL=http://livekit:7880
 BOT_SERVICE_URL=http://soundbot:18082
 BOT_INTERNAL_SECRET=$bot_secret
@@ -83,6 +86,7 @@ TURN_AUTH_SECRET=$turn_secret
 TURN_DOMAIN=$DOMAIN
 TURN_TLS_PORT=5349
 EOF
+printf '%s\n' "$signup_code" > "$state/signup-code"
 printf 'BOT_INTERNAL_SECRET=%s\n' "$bot_secret" > "$state/bot.env"
 printf 'POSTGRES_PASSWORD=%s\n' "$db_password" > "$state/postgres.env"
 cat > "$state/livekit.yaml" <<EOF
@@ -155,13 +159,13 @@ database:
     cp_max: 5
 EOF
 chown -R 991:991 "$state/synapse"
-chmod 600 "$state/secrets.env" "$state/bot.env" "$state/livekit.yaml" "$state/postgres.env" "$state/synapse/chitotalk.yaml"
+chmod 600 "$state/signup-code" "$state/secrets.env" "$state/bot.env" "$state/livekit.yaml" "$state/postgres.env" "$state/synapse/chitotalk.yaml"
 root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root_dir"
 docker compose -f deploy/compose.yaml config --quiet
 docker compose -f deploy/compose.yaml up -d --build
 echo "Experimental instance started at https://$DOMAIN:10443"
-echo 'Accounts must be created by the administrator; see docs/deployment.md.'
+echo 'Account signup requires the private invitation code; see docs/deployment.md.'
 echo 'Open TCP 10443, 17881, 5349 and UDP 17882, 3478, 49160-49200 at the provider firewall.'
 echo 'Coturn TURN/TLS is on TCP 5349; TURN relays use UDP 49160-49200. 5349 cannot pass firewalls that allow TLS only on TCP 443.'
 echo 'Certificate must be from a trusted CA and renewed separately; copying the renewed certificate requires recreating the web container.'
