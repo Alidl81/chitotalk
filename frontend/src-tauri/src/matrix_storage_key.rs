@@ -5,14 +5,15 @@ use std::ptr::{null, null_mut};
 
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
-use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, LocalFree, HANDLE, WAIT_ABANDONED, WAIT_FAILED, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Security::Cryptography::{
     BCryptGenRandom, CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB,
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, CRYPTPROTECT_UI_FORBIDDEN,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, ReleaseMutex, WaitForSingleObject, INFINITE, WAIT_ABANDONED, WAIT_FAILED,
-    WAIT_OBJECT_0,
+    CreateMutexW, ReleaseMutex, WaitForSingleObject, INFINITE,
 };
 
 const STORAGE_KEY_BYTES: usize = 32;
