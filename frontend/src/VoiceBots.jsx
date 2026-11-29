@@ -35,7 +35,7 @@ export default function VoiceBots({roomId, roomName, user, connected, activeBotI
       <span className={'connection '+(active.size?'online':'')}><i/>{active.size?`${active.size} فعال`:'خاموش'}</span>
     </div>
     <p>بات‌های ثبت‌شده را به اتاق «{roomName}» اضافه کن؛ هر بات با هویت جداگانه و قابل‌مشاهده وارد می‌شود.</p>
-    <div className="bot-disclosure"><CircleAlert size={16}/><span>بات سروری برای رمزگذاری خروجی به کلید مشترک اتاق نیاز دارد؛ هنگام فعالیت، فرایند بات و میزبان VPS می‌توانند به کلید دسترسی داشته باشند. همهٔ بات‌های این چارچوب فقط اجازهٔ انتشار صدای خروجی دارند و هیچ مجوز اشتراک یا دریافت صدای دیگران، داده، ضبط یا مدیریت اتاق ندارند. فایل‌های دلخواه کاربر به بات سروری فرستاده نمی‌شوند.</span></div>
+    <div className="bot-disclosure"><CircleAlert size={16}/><span>بات با نام مشخص وارد اتاق می‌شود و حضورش برای همه قابل مشاهده است. سرور می‌تواند صدای تماس را پردازش کند.</span></div>
     {catalogError&&<small className="error-text">{catalogError}</small>}
     {!bots.length&&!catalogError&&<small>در حال دریافت فهرست بات‌ها…</small>}
     <div className="registered-bots">{bots.map(bot => {
@@ -53,6 +53,6 @@ export default function VoiceBots({roomId, roomName, user, connected, activeBotI
           </>}
       </article>;
     })}</div>
-    <small>هر ۴۵ ثانیه بدون تأیید حضور کنترل‌کننده از همین دستگاه، بات خودکار قطع می‌شود. این نسخه فقط بات نمایشی افکت‌های ثابت را ثبت کرده است؛ پخش موسیقی هنوز پیاده‌سازی نشده.</small>
+    <small>اگر اتصال کنترل‌کننده قطع بماند، بات خودکار از اتاق خارج می‌شود. پخش موسیقی هنوز آماده نیست.</small>
   </section>;
 }
