@@ -1,20 +1,30 @@
 # ChitoTalk
 
-ChitoTalk is an experimental, self-hosted voice-first messenger. The current scope is encrypted text and audio, plus a Windows desktop installer and browser client. Android, video, camera, and screen sharing are out of scope for this version.
+ChitoTalk is a self-hosted voice and text messenger for a small group of trusted people. It is designed to be straightforward: create an account with a username and password, choose a room, and join a voice call. Video and screen sharing are currently out of scope.
 
-> **Prototype status:** the repository is not a production release and has not passed an independent security audit or real-world end-to-end deployment and call validation. Do not use it for sensitive conversations or expose it to untrusted users. A successful build only proves that the code compiled.
+> **Status:** early test build. It has not had an independent security audit or full testing across real browsers, desktop installations, networks, and calls. Do not use it for sensitive conversations or invite strangers yet.
 
-## What is included
+## What the current version includes
 
-- **Web client:** React app with Matrix login, invite-only encrypted rooms, voice rooms, local soundboard clips, and keyboard shortcuts.
-- **Windows desktop:** Tauri 2 wrapper. Windows protects the local Matrix crypto-store key with current-user DPAPI. The installer is unsigned and may download the WebView2 runtime if it is missing.
-- **Encrypted chat:** Matrix Rust crypto store with persistent per-device storage, recovery/cross-signing setup, and SAS device/user verification flows. The client blocks sending until its own crypto identity is ready and joined remote users are verified. These flows still require integration testing against a real Synapse server. Key-backup creation is deliberately not enabled in this prototype; historical message-key recovery is therefore limited.
-- **Voice:** LiveKit audio with client-side E2EE and a shared room key that users exchange out of band. Key distribution, rotation, member revocation, reconnection, and interoperability have not been validated. Removing a room member does not automatically rotate the shared voice key.
-- **Voice bots:** the catalog, manifest, adapter contract, and guarded runtime support adding reviewed server-side bots. The current registered bot is a two-tone soundboard demo. The framework denies bot audio subscriptions, data, recording, and room administration. The server bot receives the room key while active, so the VPS operator is trusted for that call. Music playback is not implemented. See [voice bot development](docs/voice-bot-development.md).
-- **TURN:** Coturn fallback on UDP 3478 and TCP/TLS 5349, plus UDP relay range 49160–49200. TURN/TLS on 5349 does not help networks that allow TLS only on 443. Actual public-IP, NAT, firewall, and certificate behavior still requires validation.
-- **CI:** GitHub Actions runs frontend/backend checks, creates a web build, and attempts an x64 Windows NSIS installer. Uploaded artifacts are temporary CI outputs; the workflow does not publish a release or deploy to a server.
+- **Simple account flow:** sign in with a username and password. New accounts use a private invite code once during signup. There is no recovery PIN, encryption setup, device verification, or key exchange for users.
+- **Text chat:** private rooms, room invitations, and ordinary messages. The server can access message content.
+- **Voice rooms:** browser and Windows desktop voice calls, with the microphone muted when joining. HTTPS, WSS, and WebRTC transport security protect data while it travels; call audio is available to the server and is not end-to-end encrypted.
+- **Soundboard:** users can play local audio clips into a call and bind a keyboard shortcut. Clip files stay on the user's device; sound is heard by people in that room.
+- **Voice bots:** a small reviewed bot framework and a visible two-tone demo bot. It can publish sound but cannot hear other participants. Arbitrary third-party bot uploads and music playback are not implemented.
+- **Windows desktop:** a Tauri 2 application with a Windows installer. The installer is unsigned and may download the WebView2 runtime if it is missing.
+- **Android:** not included in this version.
 
-## Local checks
+## Deployment notes
+
+The deployment is still gated as experimental. The existing VPS deployment at `chitoproject.ir:10443` uses TCP 10443, 17881, and 5349 plus UDP 17882, 3478, and 49160–49200. It does not claim or modify ports 80, 443, or 9443. The VPS operator must configure the provider firewall, DNS, and a trusted certificate. TURN/TLS on 5349 may not work on networks that only allow TLS through port 443.
+
+For the current setup and existing-install update steps, see [deployment notes](docs/deployment.md). The update script preserves stored accounts and messages. It does not deploy itself; the VPS operator runs the command.
+
+## Build pipeline
+
+GitHub Actions runs frontend/backend checks, creates a web build, and attempts an x64 Windows NSIS installer. The installer is an Actions artifact; the workflow does not publish a GitHub release or deploy to the VPS. Android is not built.
+
+## Development
 
 ```sh
 python -m pip install -r backend/requirements.txt
@@ -25,18 +35,8 @@ node --test test/*.test.js
 npm run build
 ```
 
-The backend tests use a simulated Matrix server. They do not prove that a real homeserver, Matrix E2EE, browser crypto store, microphone, voice call, bot, or TURN path works. The voice-bot container uses the additional dependencies in `backend/bot-requirements.txt`.
+For local browser development, run `npm run dev`. By default, Vite proxies `/api` to `http://127.0.0.1:18081` and `/_matrix` to `http://127.0.0.1:8008`; override these with `CHITOTALK_DEV_API_URL` and `CHITOTALK_DEV_MATRIX_URL`. Vite does not start the API or media services.
 
-For local browser development, run `npm run dev`. By default, Vite proxies `/api` to `http://127.0.0.1:18081` and `/_matrix` to `http://127.0.0.1:8008`; override these with `CHITOTALK_DEV_API_URL` and `CHITOTALK_DEV_MATRIX_URL`. Vite does not start the API, homeserver, or LiveKit services.
+## Privacy and account safety
 
-## Experimental deployment
-
-Deployment files are in `deploy/`. The installer is intentionally blocked unless `CHITOTALK_ALLOW_EXPERIMENTAL=1` is set. Do not run it on an existing VPS until the integration and security gaps are resolved. It requires a trusted certificate/key, a DNS name resolving to the VPS public IPv4, Docker Compose v2, and provider firewall changes.
-
-The proposed public ports are TCP **10443**, **17881**, **5349**, and UDP **17882**, **3478**, **49160–49200**. The installer does not bind or modify 80, 443, 9443, or the other ports shown as occupied in the initial server screenshot. This has not been checked against the live VPS. The `chitoproject.ir:9443` application is not modified; using `chitoproject.ir:10443` requires DNS and a trusted certificate that matches the hostname. Networks restricted to TLS on 443 may not be able to use the configured TURN/TLS fallback.
-
-See [deployment notes](docs/deployment.md) for prerequisites, limitations, and the experimental installation command. No deployment or VPS changes have been made by CI.
-
-## Secrets and privacy
-
-Never commit passwords, Matrix access tokens, voice keys, signing keys, TURN secrets, private certificates, or real user data. Client-side encryption does not protect against a compromised client device or a modified web client served by a compromised host. A server-side voice bot is a trusted participant for the time it is active.
+Messages and audio use encrypted network transport, but they are not end-to-end encrypted. The server operator can access their content. Keep the service limited to people you trust, protect the VPS and its backups, and never commit passwords, access tokens, TURN secrets, certificates, or real user data. A voice bot is visible to call participants and is treated as a room member while active.
