@@ -1,24 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sendEncryptedMessage } from '../src/matrixClient.js';
+import { sendChatMessage } from '../src/matrixClient.js';
 
-test('refuses to send if room encryption state is missing', async () => {
+test('sends a message in a joined room without asking the user to manage keys', async () => {
+  const sent = [];
+  const client = {
+    getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => false }),
+    sendTextMessage: async (...args) => sent.push(args),
+  };
+  await sendChatMessage(client, '!room:example.org', 'hello');
+  assert.deepEqual(sent, [['!room:example.org', 'hello']]);
+});
+
+test('refuses sending into a historical encrypted room instead of silently changing it', async () => {
   let calls = 0;
-  const client = { getCrypto: () => ({}), getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => false }), sendTextMessage: () => calls++ };
-  await assert.rejects(sendEncryptedMessage(client, '!room:example.org', 'private'));
+  const client = { getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => true }), sendTextMessage: () => calls++ };
+  await assert.rejects(sendChatMessage(client, '!old:example.org', 'hello'));
   assert.equal(calls, 0);
 });
 
-test('refuses to send when crypto has not confirmed room encryption', async () => {
+test('refuses sending when the account has not joined the room', async () => {
   let calls = 0;
-  const client = { getCrypto: () => ({ isEncryptionEnabledInRoom: async () => false }), getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => true }), sendTextMessage: () => calls++ };
-  await assert.rejects(sendEncryptedMessage(client, '!room:example.org', 'private'));
-  assert.equal(calls, 0);
-});
-
-test('refuses to send until a trusted Matrix session is active', async () => {
-  let calls = 0;
-  const client = { getCrypto: () => ({ isEncryptionEnabledInRoom: async () => true }), getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => true }), sendTextMessage: () => calls++ };
-  await assert.rejects(sendEncryptedMessage(client, '!room:example.org', 'hello'), /نشست امن Matrix فعال نیست/);
+  const client = { getRoom: () => ({ getMyMembership: () => 'invite', hasEncryptionStateEvent: () => false }), sendTextMessage: () => calls++ };
+  await assert.rejects(sendChatMessage(client, '!room:example.org', 'hello'));
   assert.equal(calls, 0);
 });
