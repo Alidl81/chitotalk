@@ -5,6 +5,7 @@ import {
   Menu, Mic, MicOff, MoreHorizontal, Plus, Radio, Settings, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { ClientEvent, RoomEvent } from 'matrix-js-sdk';
+import { MediaDeviceFailure, Room as LiveKitRoom, RoomEvent as LiveKitRoomEvent, Track } from 'livekit-client';
 import './style.css';
 import MatrixChat, { LoginScreen } from './MatrixChat.jsx';
 import { closeMatrixSession, createChatRoom, setMatrixPresence } from './matrixClient.js';
@@ -14,6 +15,17 @@ import VoiceBots from './VoiceBots.jsx';
 
 const SERVER_ORIGIN = __CHITOTALK_SERVER_ORIGIN__ || window.location.origin;
 const USERNAME_PATTERN = /^[a-z][a-z0-9._-]{2,23}$/;
+
+const MEDIA_DEVICE_ERRORS = {
+  PermissionDenied: 'اجازه دسترسی به میکروفون داده نشد.',
+  NotFound: 'میکروفونی برای استفاده پیدا نشد.',
+  DeviceInUse: 'میکروفون در برنامه دیگری در حال استفاده است.',
+};
+
+function mediaDeviceErrorMessage(error) {
+  const failure = MediaDeviceFailure.getFailure(error);
+  return MEDIA_DEVICE_ERRORS[failure] || 'دسترسی به دستگاه صوتی با خطا روبه‌رو شد.';
+}
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   const controller = new AbortController();
@@ -48,6 +60,7 @@ function App() {
   const [voiceStatus, setVoiceStatus] = useState('آماده اتصال');
   const [voiceError, setVoiceError] = useState('');
   const [connected, setConnected] = useState(false);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [muted, setMuted] = useState(true);
   const [deaf, setDeaf] = useState(false);
   const [peers, setPeers] = useState([]);
@@ -122,13 +135,15 @@ function App() {
 
   async function refreshAudioDevices() {
     try {
-      const devices = await navigator.mediaDevices?.enumerateDevices?.();
-      if (!devices) return;
-      const inputs = devices.filter(device => device.kind === 'audioinput').map((device, index) => ({
+      const [inputDevices, outputDevices] = await Promise.all([
+        LiveKitRoom.getLocalDevices('audioinput', false),
+        LiveKitRoom.getLocalDevices('audiooutput', false),
+      ]);
+      const inputs = inputDevices.map((device, index) => ({
         id: device.deviceId,
         label: device.label || `میکروفون ${index + 1}`,
       }));
-      const outputs = devices.filter(device => device.kind === 'audiooutput').map((device, index) => ({
+      const outputs = outputDevices.map((device, index) => ({
         id: device.deviceId,
         label: device.label || `بلندگو ${index + 1}`,
       }));
@@ -349,7 +364,6 @@ function App() {
     let nextRoom;
 
     try {
-      const { Room, RoomEvent, Track } = await import('livekit-client');
       const response = await fetchWithTimeout(`${SERVER_ORIGIN}/api/voice/token`, {
         method: 'POST',
         cache: 'no-store',
@@ -367,7 +381,7 @@ function App() {
       }
       if (generation !== generationRef.current) return;
 
-      nextRoom = new Room({
+      nextRoom = new LiveKitRoom({
         adaptiveStream: false,
         audioCaptureDefaults: {
           echoCancellation: true,
@@ -380,7 +394,7 @@ function App() {
       voiceRoomIdRef.current = targetRoom.id;
       setVoiceRoomName(targetRoom.name);
 
-      nextRoom.on(RoomEvent.TrackSubscribed, (track) => {
+      nextRoom.on(LiveKitRoomEvent.TrackSubscribed, (track) => {
         if (track.kind !== Track.Kind.Audio) return;
         const element = track.attach();
         element.autoplay = true;
@@ -394,22 +408,31 @@ function App() {
           setDeviceError('این محیط تغییر بلندگو را پشتیبانی نمی‌کند؛ خروجی پیش‌فرض سیستم استفاده می‌شود.');
         }
         audioElementsRef.current.set(track.sid, element);
-        void element.play().catch(() => setVoiceError('برای شنیدن صدای اعضا، یک بار روی صفحه برنامه کلیک کن.'));
+        void element.play().catch(() => {
+          setAudioPlaybackBlocked(true);
+          setVoiceError('برای شنیدن صدای اعضا، پخش صدا را فعال کن.');
+        });
       });
-      nextRoom.on(RoomEvent.TrackUnsubscribed, (track) => {
+      nextRoom.on(LiveKitRoomEvent.AudioPlaybackStatusChanged, () => {
+        setAudioPlaybackBlocked(!nextRoom.canPlaybackAudio);
+      });
+      nextRoom.on(LiveKitRoomEvent.MediaDevicesError, error => {
+        setVoiceError(mediaDeviceErrorMessage(error));
+      });
+      nextRoom.on(LiveKitRoomEvent.TrackUnsubscribed, (track) => {
         track.detach().forEach(element => element.remove());
         audioElementsRef.current.delete(track.sid);
       });
-      nextRoom.on(RoomEvent.ParticipantConnected, () => updatePeers(nextRoom));
-      nextRoom.on(RoomEvent.ParticipantDisconnected, () => updatePeers(nextRoom));
-      nextRoom.on(RoomEvent.TrackMuted, () => updatePeers(nextRoom));
-      nextRoom.on(RoomEvent.TrackUnmuted, () => updatePeers(nextRoom));
-      nextRoom.on(RoomEvent.Reconnecting, () => setVoiceStatus('در حال اتصال مجدد…'));
-      nextRoom.on(RoomEvent.Reconnected, () => {
+      nextRoom.on(LiveKitRoomEvent.ParticipantConnected, () => updatePeers(nextRoom));
+      nextRoom.on(LiveKitRoomEvent.ParticipantDisconnected, () => updatePeers(nextRoom));
+      nextRoom.on(LiveKitRoomEvent.TrackMuted, () => updatePeers(nextRoom));
+      nextRoom.on(LiveKitRoomEvent.TrackUnmuted, () => updatePeers(nextRoom));
+      nextRoom.on(LiveKitRoomEvent.Reconnecting, () => setVoiceStatus('در حال اتصال مجدد…'));
+      nextRoom.on(LiveKitRoomEvent.Reconnected, () => {
         setVoiceStatus('متصل');
         updatePeers(nextRoom);
       });
-      nextRoom.on(RoomEvent.Disconnected, () => {
+      nextRoom.on(LiveKitRoomEvent.Disconnected, () => {
         if (roomRef.current === nextRoom) void leaveVoice();
       });
 
@@ -418,6 +441,7 @@ function App() {
         : undefined;
       await nextRoom.connect(tokenData.url, tokenData.token, rtcConfig);
       if (generation !== generationRef.current) return;
+      setAudioPlaybackBlocked(!nextRoom.canPlaybackAudio);
       await nextRoom.localParticipant.setMicrophoneEnabled(false);
       if (generation !== generationRef.current) return;
       setConnected(true);
@@ -437,6 +461,16 @@ function App() {
       }
     } finally {
       setVoiceBusy(false);
+    }
+  }
+
+  async function enableRemoteAudio() {
+    try {
+      await roomRef.current?.startAudio();
+      setAudioPlaybackBlocked(false);
+      setVoiceError('');
+    } catch {
+      setVoiceError('فعال‌سازی پخش صدا انجام نشد. تنظیمات خروجی صوتی سیستم را بررسی کن.');
     }
   }
 
@@ -783,6 +817,7 @@ function App() {
         ) : (
           <div className="voice-connected-state">
             <div className="voice-connected-banner"><span className="live-dot" /> تماس زنده · {peers.length} نفر</div>
+            {audioPlaybackBlocked && <button type="button" className="audio-unlock-button" onClick={() => void enableRemoteAudio()}><Volume2 size={15} /> فعال‌سازی صدای اعضا</button>}
             <div className="voice-participant-list">
               {peers.map(peer => (
                 <div className="voice-participant" key={peer.identity}>

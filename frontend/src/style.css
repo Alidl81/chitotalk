@@ -496,3 +496,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .member-section-heading > div { display: flex; align-items: center; gap: 7px; }
 .member-invite-button { min-height: 25px; display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border: 1px solid rgba(88,101,242,.24); border-radius: 6px; color: #c4c9ff; background: rgba(88,101,242,.1); font-size: 9px; transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
 .member-invite-button:hover:not(:disabled) { color: white; background: rgba(88,101,242,.22); }
+
+.audio-unlock-button { width: 100%; min-height: 36px; display: flex; align-items: center; justify-content: center; gap: 7px; margin: 10px 0 2px; padding: 0 10px; border: 1px solid rgba(88,101,242,.3); border-radius: 8px; color: #d7d9ff; background: rgba(88,101,242,.15); font-size: 11px; transition: background var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
+.audio-unlock-button:hover { background: rgba(88,101,242,.25); transform: translateY(-1px); }
