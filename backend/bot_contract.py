@@ -59,7 +59,7 @@ BOT_REGISTRY: dict[str, BotManifest] = {
     'soundboard': BotManifest(
         id='soundboard',
         name='ChitoBot · Soundboard',
-        summary='بات نمایشی که دو افکت کوتاه و ثابت منتشر می‌کند.',
+        summary='بات افکت صوتی داخلی که دو افکت کوتاه و ثابت منتشر می‌کند.',
         capabilities=frozenset({'audio.publish', 'soundboard.trigger'}),
         actions=(
             BotAction('welcome', 'افکت خوش‌آمد', 'soundboard.trigger'),

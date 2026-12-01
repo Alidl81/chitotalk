@@ -14,6 +14,7 @@ export default function VoiceBots({roomId, roomName, user, connected, activeBotI
     if (!roomId || !user?.accessToken) return () => { cancelled = true; };
     fetch(`${SERVER_ORIGIN}/api/voice/bots/catalog`, {
       method: 'POST',
+      cache: 'no-store',
       headers: {'Authorization': `Bearer ${user.accessToken}`, 'Content-Type': 'application/json'},
       body: JSON.stringify({room_id: roomId}),
     }).then(async response => {
@@ -53,6 +54,6 @@ export default function VoiceBots({roomId, roomName, user, connected, activeBotI
           </>}
       </article>;
     })}</div>
-    <small>اگر اتصال کنترل‌کننده قطع بماند، بات خودکار از اتاق خارج می‌شود. پخش موسیقی هنوز آماده نیست.</small>
+    <small>اگر اتصال کنترل‌کننده قطع بماند، بات خودکار از اتاق خارج می‌شود. بات فعلی افکت‌های کوتاه تولید می‌کند؛ پخش موسیقی از فایل یا سرویس خارجی پشتیبانی نمی‌شود.</small>
   </section>;
 }

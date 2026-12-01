@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Keyboard, Trash2, Upload, Volume2} from 'lucide-react';
+import {Keyboard, Music2, Sparkles, Trash2, Upload, Volume2} from 'lucide-react';
 
 const MAX_CLIPS = 12;
 const MAX_CLIP_BYTES = 12 * 1024 * 1024;
@@ -112,12 +112,12 @@ export default function Soundboard({room, connected, onError}) {
  }
 
  return <section className="card sound-card">
-  <div className="card-top"><div><div className="eyebrow">SOUNDBOARD</div><h3>یه کم چاشنی صدا</h3></div><Volume2 size={20}/></div>
+  <div className="card-top"><div><div className="eyebrow">SOUNDBOARD</div><h3>افکت‌های صوتی</h3></div><Volume2 size={20}/></div>
   <p>افکت‌های کوتاه یا کلیپ صوتی دلخواهت را برای اعضای تماس پخش کن.</p>
-  <div className="sound-grid"><button className={playingSound==='tone-660'?'playing':''} disabled={!connected} onClick={()=>toggleTone(660)}><span>✦</span>{playingSound==='tone-660'?'توقف خوش‌آمد':'خوش‌آمد'}</button><button className={playingSound==='tone-440'?'playing':''} disabled={!connected} onClick={()=>toggleTone(440)}><span>♫</span>{playingSound==='tone-440'?'توقف نت':'نت کوتاه'}</button></div>
+  <div className="sound-grid"><button className={playingSound==='tone-660'?'playing':''} disabled={!connected} onClick={()=>toggleTone(660)}><Sparkles size={14}/>{playingSound==='tone-660'?'توقف خوش‌آمد':'خوش‌آمد'}</button><button className={playingSound==='tone-440'?'playing':''} disabled={!connected} onClick={()=>toggleTone(440)}><Music2 size={14}/>{playingSound==='tone-440'?'توقف نت':'نت کوتاه'}</button></div>
   <input ref={fileInputRef} className="clip-file-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.opus,.m4a,.aac,.flac,.webm" multiple onChange={addClipFiles} aria-label="افزودن کلیپ صوتی محلی"/>
   <button className="add-clips" disabled={clips.length>=MAX_CLIPS} onClick={()=>fileInputRef.current?.click()}><Upload size={15}/> افزودن فایل‌های صوتی <span>{clips.length}/{MAX_CLIPS}</span></button>
-  <p className="sound-privacy">فایل‌ها فقط روی دستگاهت می‌مانند. هنگام پخش، صدا برای اعضای همین اتاق فرستاده می‌شود.</p>
+  <p className="sound-privacy">فایل‌ها فقط در همین نشست روی دستگاهت استفاده می‌شوند و به سرور آپلود نمی‌شوند. هنگام پخش، صدا برای اعضای همین اتاق فرستاده می‌شود.</p>
   {clips.length>0?<div className="clip-list">{clips.map(clip=><div className="clip-row" key={clip.id}><div className="clip-name" title={clip.name}><Volume2 size={15}/><span>{clip.name}</span></div><div className="clip-actions"><button className={'clip-play '+(playingSound===clip.id?'playing':'')} disabled={!connected} onClick={()=>toggleClip(clip)}>{playingSound===clip.id?'توقف':'پخش'}</button><button className={'shortcut-button '+(assigningShortcut===clip.id?'capturing':'')} aria-pressed={assigningShortcut===clip.id} onClick={()=>setAssigningShortcut(assigningShortcut===clip.id?null:clip.id)} title="تنظیم میانبر صفحه‌کلید"><Keyboard size={14}/>{assigningShortcut===clip.id?'یک حرف انگلیسی یا عدد بزن':clip.shortcut?<kbd>{clip.shortcut}</kbd>:'میانبر'}</button><button className="remove-clip" onClick={()=>removeClip(clip)} aria-label={`حذف ${clip.name}`} title="حذف کلیپ"><Trash2 size={15}/></button></div></div>)}</div>:<small className="empty-clips">هنوز کلیپ محلی اضافه نشده است.</small>}
   <small className="shortcut-help">میانبرها حروف انگلیسی یا عدد هستند و هنگام تایپ در ورودی‌ها فعال نمی‌شوند. Delete میانبر را پاک می‌کند و Escape از تنظیم خارج می‌شود.</small>
  </section>;

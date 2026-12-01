@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The ChitoTalk desktop window; it uses only app-defined Matrix storage-key commands.",
+  "description": "The ChitoTalk desktop window.",
   "windows": ["main"],
   "permissions": []
 }

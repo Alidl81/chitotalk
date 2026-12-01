@@ -1,70 +1,895 @@
-import React, {useEffect, useRef, useState} from 'react';
-import {createRoot} from 'react-dom/client';
-import {AudioLines, Headphones, Mic, MicOff, LogOut, Plus, Hash, ShieldCheck, CircleAlert, X, Radio, MessageCircle, HeadphoneOff} from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  AudioLines, Bell, Check, ChevronDown, CircleAlert, Headphones, LogOut,
+  Menu, Mic, MicOff, MoreHorizontal, Plus, Radio, Settings, Volume2, VolumeX, X,
+} from 'lucide-react';
+import { ClientEvent, RoomEvent } from 'matrix-js-sdk';
 import './style.css';
-import MatrixChat from './MatrixChat.jsx';
-import {joinedRooms} from './matrixRooms.js';
+import MatrixChat, { LoginScreen } from './MatrixChat.jsx';
+import { closeMatrixSession, createChatRoom, setMatrixPresence } from './matrixClient.js';
+import { joinedRooms } from './matrixRooms.js';
 import Soundboard from './Soundboard.jsx';
 import VoiceBots from './VoiceBots.jsx';
 
 const SERVER_ORIGIN = __CHITOTALK_SERVER_ORIGIN__ || window.location.origin;
+const USERNAME_PATTERN = /^[a-z][a-z0-9._-]{2,23}$/;
 
-function App(){
- const [user,setUser]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const [rooms,setRooms]=useState([]),[selected,setSelected]=useState(null);
- const [presence,setPresence]=useState('online'),[presenceBusy,setPresenceBusy]=useState(false),[connected,setConnected]=useState(false),[muted,setMuted]=useState(true),[deaf,setDeaf]=useState(false),[peers,setPeers]=useState([]),[status,setStatus]=useState('آماده اتصال'),[tab,setTab]=useState('voice'),[activeBotIds,setActiveBotIds]=useState([]),[botBusyId,setBotBusyId]=useState(null);
- const roomRef=useRef(null),audioRef=useRef(new Map()),deafRef=useRef(false),generationRef=useRef(0),activeBotIdsRef=useRef([]);
- async function refresh(){if(!user)return;const list=joinedRooms(user.client).map(r=>({id:r.roomId,name:r.name}));setRooms(list);setSelected(s=>list.find(x=>x.id===s?.id)||s||list[0]||null)}
- useEffect(()=>()=>{roomRef.current?.disconnect()},[]);
- useEffect(()=>{activeBotIdsRef.current=activeBotIds},[activeBotIds]);
- useEffect(()=>{if(!user){roomRef.current?.disconnect();roomRef.current=null;audioRef.current.forEach(el=>el.remove());audioRef.current.clear();setConnected(false);setActiveBotIds([]);activeBotIdsRef.current=[];setPresence('online');setRooms([]);setSelected(null);return}refresh();const timer=setInterval(refresh,3000);return ()=>clearInterval(timer)},[user]);
- function updatePeers(room){setPeers([{identity:room.localParticipant.identity,name:room.localParticipant.name||displayName||handle||'شما',isLocal:true},...Array.from(room.remoteParticipants.values()).map(p=>({identity:p.identity,name:p.name||'عضو اتاق',isLocal:false}))])}
- async function botRequest(path,roomId=selected?.id,payload={}){if(!user||!roomId)throw new Error('اتاق صوتی انتخاب نشده است.');const response=await fetch(`${SERVER_ORIGIN}${path}`,{method:'POST',headers:{'Authorization':`Bearer ${user.accessToken}`,'Content-Type':'application/json'},body:JSON.stringify({room_id:roomId,...payload})});if(!response.ok)throw new Error('درخواست ChitoBot انجام نشد؛ عضویت اتاق و اتصال سرور را بررسی کن.');return response.json()}
- async function startBot(bot){
-  if(!selected||!connected||botBusyId)return;
-  const notice=`${bot.name} به اتاق صوتی می‌پیوندد. بات برای همه قابل مشاهده است و می‌تواند صدا پخش کند؛ سرور نیز می‌تواند صدا را پردازش کند.`;
-  if(!window.confirm(`${notice} ادامه می‌دهی؟`))return;
-  setBotBusyId(bot.id);setError('');const generation=generationRef.current;
-  try{
-    const announcement=await user.client.sendEvent(selected.id,'m.room.message',{msgtype:'m.notice',body:notice,'org.chitotalk.bot_id':bot.id,'org.chitotalk.action':'start'});
-    const eventId=announcement?.event_id||announcement?.eventId;
-    if(typeof eventId!=='string'||!eventId.startsWith('$'))throw new Error('اعلان اتاق ارسال نشد؛ بات راه‌اندازی نشد.');
-    const result=await botRequest(`/api/voice/bots/${encodeURIComponent(bot.id)}/start`,selected.id,{bot_id:bot.id,announcement_event_id:eventId});
-    if(result?.active!==true)throw new Error('پیوستن بات تأیید نشد.');
-    if(generation!==generationRef.current){await botRequest(`/api/voice/bots/${encodeURIComponent(bot.id)}/stop`,selected.id,{bot_id:bot.id});return}
-    setActiveBotIds(current=>current.includes(bot.id)?current:[...current,bot.id]);
-  }catch(e){setError(e?.message||'اعلان اتاق یا راه‌اندازی بات انجام نشد.')}finally{setBotBusyId(null)}
- }
- async function stopBot(botId){if(!selected||!user||botBusyId)return;setBotBusyId(botId);try{const result=await botRequest(`/api/voice/bots/${encodeURIComponent(botId)}/stop`,selected.id,{bot_id:botId});if(result?.stopped!==true)throw new Error('خاموش‌شدن بات تأیید نشد.');setActiveBotIds(current=>current.filter(id=>id!==botId))}catch(e){setError(e?.message||'خاموش‌شدن بات تأیید نشد.')}finally{setBotBusyId(null)}}
- async function runBotAction(botId,action){if(!selected||!user||botBusyId)return;setBotBusyId(botId);try{await botRequest(`/api/voice/bots/${encodeURIComponent(botId)}/action`,selected.id,{bot_id:botId,action})}catch(e){setError(e?.message||'عملیات بات انجام نشد.')}finally{setBotBusyId(null)}}
- async function leave(){
-  generationRef.current++;
-  const active=[...activeBotIdsRef.current];activeBotIdsRef.current=[];setActiveBotIds([]);
-  const r=roomRef.current;roomRef.current=null;
-  try{await r?.disconnect()}catch{}
-  audioRef.current.forEach(el=>el.remove());audioRef.current.clear();
-  setConnected(false);setMuted(true);setPeers([]);setStatus('آماده اتصال');
-  if(user&&selected){for(const botId of active){try{await botRequest(`/api/voice/bots/${encodeURIComponent(botId)}/stop`,selected.id,{bot_id:botId})}catch{setError('خاموش‌شدن یکی از بات‌ها تأیید نشد؛ بات به‌زودی خودکار خارج می‌شود.')}}}
- }
- useEffect(()=>{if(!connected||!activeBotIds.length||!user||!selected?.id)return;let stopped=false;const roomId=selected.id;async function heartbeat(){for(const botId of activeBotIds){try{const result=await botRequest(`/api/voice/bots/${encodeURIComponent(botId)}/heartbeat`,roomId,{bot_id:botId});if(!stopped&&!result.active){setActiveBotIds(current=>current.filter(id=>id!==botId));setError(`${botId} از اتاق خارج شد؛ اتصال با بات برقرار نبود.`)}}catch{if(!stopped)setError('ارتباط با یکی از بات‌ها موقتاً قطع شد؛ اگر تأیید حضور قطع بماند، بات خودکار خارج می‌شود.')}}}const timer=setInterval(()=>void heartbeat(),15000);return()=>{stopped=true;clearInterval(timer)}},[connected,activeBotIds,user,selected?.id]);
- async function join(){if(!selected||busy)return;setError('');if(!window.isSecureContext){setError('برای تماس، اتصال امن اینترنت لازم است.');return}
- setBusy(true);const generation=++generationRef.current;let r;try{const {Room,RoomEvent,Track}=await import('livekit-client');const response=await fetch(`${SERVER_ORIGIN}/api/voice/token`,{method:'POST',headers:{'Authorization':`Bearer ${user.accessToken}`,'Content-Type':'application/json'},body:JSON.stringify({room_id:selected.id,display_name:displayName||handle})});if(!response.ok)throw new Error('voice authorization failed');const data=await response.json();if(generation!==generationRef.current)throw new Error('cancelled');r=new Room({adaptiveStream:false,audioCaptureDefaults:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});roomRef.current=r;
- r.on(RoomEvent.TrackSubscribed,(track,pub)=>{if(track.kind!==Track.Kind.Audio)return;const el=track.attach();el.autoplay=true;el.muted=deafRef.current;document.body.appendChild(el);audioRef.current.set(track.sid,el)});
- r.on(RoomEvent.TrackUnsubscribed,track=>{track.detach().forEach(el=>el.remove());audioRef.current.delete(track.sid)});
- r.on(RoomEvent.ParticipantConnected,()=>updatePeers(r));r.on(RoomEvent.ParticipantDisconnected,()=>updatePeers(r));r.on(RoomEvent.Reconnecting,()=>setStatus('در حال اتصال مجدد…'));r.on(RoomEvent.Reconnected,()=>{setStatus('متصل');updatePeers(r)});r.on(RoomEvent.Disconnected,()=>{if(roomRef.current===r)leave()});
- if(generation!==generationRef.current)throw new Error('cancelled');const rtcConfig=data.ice_servers?.length?{rtcConfig:{iceServers:data.ice_servers}}:undefined;await r.connect(data.url,data.token,rtcConfig);if(generation!==generationRef.current)throw new Error('cancelled');await r.localParticipant.setMicrophoneEnabled(false);if(generation!==generationRef.current)throw new Error('cancelled');setConnected(true);setMuted(true);setStatus('متصل');updatePeers(r);
- }catch(e){if(r&&r!==roomRef.current)await r.disconnect();if(generation===generationRef.current){console.error('Connection error:',e?.name);setError('اتصال امن برقرار نشد. مرورگر و اتصال اینترنت را بررسی کن.');await leave()}}finally{setBusy(false)}}
- async function toggleMic(){if(!roomRef.current)return;try{const next=muted;await roomRef.current.localParticipant.setMicrophoneEnabled(next);setMuted(!next)}catch(e){setError('دسترسی به میکروفون ممکن نیست. اجازه مرورگر و تنظیمات دستگاه را بررسی کن.')}}
- function toggleDeaf(){const v=!deafRef.current;deafRef.current=v;setDeaf(v);audioRef.current.forEach(el=>el.muted=v)}
- async function updatePresence(next){if(!user||presenceBusy)return;setPresenceBusy(true);try{const {setMatrixPresence}=await import('./matrixClient.js');await setMatrixPresence(user,next);setPresence(next)}catch{setError('تغییر وضعیت انجام نشد؛ دوباره تلاش کن.')}finally{setPresenceBusy(false)}}
- async function logout(){await leave();setTab('chat');setError('')}
- const handle=user?.userId?.split(':')[0]?.replace(/^@/, '') || '';
- const displayName=user?.client?.getUser(user.userId)?.displayName || handle;
- return <><div className={user?(tab==='chat'?'matrix-overlay':'matrix-hidden'):'matrix-login'}>{user&&<button className="matrix-close" onClick={()=>setTab('voice')}>بازگشت به اتاق صوتی ×</button>}<MatrixChat onBeforeLogout={leave} onSessionChange={session=>{if(!session)leave();setUser(session)}}/></div>{user&&<div className="app-shell"><aside className="sidebar"><Logo/><div className="user-chip"><div className="avatar small">{displayName.slice(0,1).toUpperCase()}</div><div><strong>{displayName}</strong><span>@{handle}</span></div><button className="icon muted-icon" title="مدیریت حساب" onClick={logout}><LogOut size={18}/></button></div><label className="account-presence"><span>وضعیت من</span><select aria-label="وضعیت حساب" value={presence} disabled={presenceBusy} onChange={event=>void updatePresence(event.target.value)}><option value="online">آنلاین</option><option value="unavailable">دور از دسترس</option><option value="offline">آفلاین</option></select></label><div className="side-title"><span>اتاق‌های صوتی</span><button className="icon" onClick={()=>setTab('chat')} title="ساخت اتاق"><Plus size={18}/></button></div><div className="rooms">{rooms.map(x=><button key={x.id} className={'room-item '+(selected?.id===x.id?'selected':'')} onClick={()=>{if(connected){setError('ابتدا از اتاق صوتی خارج شو.');return}setSelected(x)}}><Hash size={17}/><span>{x.name}</span>{selected?.id===x.id&&<span className="room-dot"/>}</button>)}{!rooms.length&&<p className="empty-rooms">هنوز اتاقی ساخته نشده است.</p>}</div><button className="side-action" onClick={()=>setTab('chat')}><Plus size={16}/> ساخت اتاق جدید</button><div className="side-bottom"><div className="secure-mini"><ShieldCheck size={19}/><div><b>میکروفون اول خاموشه</b><span>هر وقت خواستی روشنش کن</span></div></div><div className="side-version">CHITOTALK · EARLY ACCESS</div></div></aside>
- <main className="main"><header className="topbar"><div className="crumb"><span>فضای من</span><span>/</span><strong>{selected?.name||'خانه'}</strong></div><div className="top-actions"><span className="badge"><span className="green-dot"/> نسخه آزمایشی</span></div></header><div className="content"><div className="welcome"><div><div className="eyebrow"><span className="spark">✦</span> جایی برای کنار هم بودن</div><h1>{selected?<>اتاق <span>{selected.name}</span></>:'به ChitoTalk خوش اومدی'}</h1><p>صدای دوستات، یک کلیک نزدیک‌تر.</p></div><div className="header-mark"><AudioLines size={42}/></div></div>{error&&<div className="error banner"><CircleAlert size={17}/><span>{error}</span><button className="icon" onClick={()=>setError('')}><X size={15}/></button></div>}
- <div className="navigation"><button className={tab==='voice'?'active':''} onClick={()=>setTab('voice')}><Headphones size={17}/> اتاق صوتی</button><button className={tab==='chat'?'active':''} onClick={()=>setTab('chat')}><MessageCircle size={17}/> گفت‌وگو <small>آزمایشی</small></button></div>{tab==='chat'?<div className="card unavailable"><h3>مدیریت گفت‌وگو در پنجره بازشده</h3><button className="primary" onClick={()=>setTab('voice')}>بازگشت به صوت</button></div>:<div className="grid"><section className="card voice-card"><div className="card-top"><div><div className="eyebrow">VOICE ROOM</div><h2><Radio size={21}/> فضای صوتی</h2></div><span className={'connection '+(connected?'online':'')}><i/>{status}</span></div><div className="voice-stage"><div className="ambient"><div className="ambient-inner"><AudioLines size={42}/></div></div><h3>{connected?'به گفت‌وگو وصل شدی':selected?'آماده‌ای به جمع بپیوندی؟':'ابتدا یک اتاق بساز'}</h3><p>{connected?'میکروفون در شروع خاموش است؛ هر زمان خواستی آن را روشن کن.':'با یک کلیک به اتاق بپیوند.'}</p>{connected&&<div className="peers">{peers.map(p=><div className="peer" key={p.identity}><div className="avatar">{p.name?.slice(0,1).toUpperCase()}</div><span>{p.name}{p.isLocal?' (شما)':''}</span></div>)}</div>}</div>{!connected?<div className="join-panel"><button className="primary join" disabled={!selected||busy} onClick={join}><Headphones size={18}/>{busy?'در حال اتصال…':'پیوستن به اتاق'}</button></div>:<div className="call-controls"><button onClick={toggleMic} className={'round-control '+(!muted?'on':'')} title={muted?'روشن کردن میکروفون':'خاموش کردن میکروفون'}>{muted?<MicOff/>:<Mic/>}</button><button onClick={toggleDeaf} className={'round-control '+(!deaf?'on':'')} title="قطع یا وصل صدای خروجی">{deaf?<HeadphoneOff/>:<Headphones/>}</button><button className="leave" onClick={leave}>خروج از اتاق</button></div>}</section>
- <div className="right-stack"><section className="card info-card"><div className="info-icon"><ShieldCheck size={21}/></div><h3>تماس ساده و امن</h3><p>اتصال هنگام انتقال محافظت می‌شود. محتوای تماس برای سرور قابل دسترسی است.</p><div className="warning-line"><CircleAlert size={16}/> بات‌ها با نام مشخص برای همه اعضا دیده می‌شوند.</div></section><VoiceBots roomId={selected?.id} roomName={selected?.name} user={user} connected={connected} activeBotIds={activeBotIds} busyBotId={botBusyId} onStart={startBot} onStop={stopBot} onAction={runBotAction}/><Soundboard room={roomRef.current} connected={connected} onError={setError}/><section className="note"><AudioLines size={18}/><p>گفت‌وگوی صوتی بدون تصویر و استریم.</p></section></div></div>}</div></main></div>}</>;
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
-function Logo(){return <div className="logo"><div className="logo-icon"><AudioLines size={22}/></div><div><strong>Chito<span>Talk</span></strong><small>YOUR SPACE TO TALK</small></div></div>}
 
-createRoot(document.getElementById('root')).render(<App/>);
+function App() {
+  const [user, setUser] = useState(null);
+  const [rooms, setRooms] = useState([]);
+  const [selectedRoomId, setSelectedRoomId] = useState('');
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false);
+  const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
+  const [inviteUsername, setInviteUsername] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteError, setInviteError] = useState('');
+  const [groupName, setGroupName] = useState('');
+  const [invitee, setInvitee] = useState('');
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupError, setGroupError] = useState('');
+  const [presence, setPresence] = useState('online');
+  const [presenceBusy, setPresenceBusy] = useState(false);
+  const [matrixStatus, setMatrixStatus] = useState('connecting');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [voicePanelOpen, setVoicePanelOpen] = useState(false);
+
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState('آماده اتصال');
+  const [voiceError, setVoiceError] = useState('');
+  const [connected, setConnected] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [deaf, setDeaf] = useState(false);
+  const [peers, setPeers] = useState([]);
+  const [voiceRoomId, setVoiceRoomId] = useState('');
+  const [voiceRoomName, setVoiceRoomName] = useState('');
+  const [audioInputs, setAudioInputs] = useState([]);
+  const [audioOutputs, setAudioOutputs] = useState([]);
+  const [selectedInput, setSelectedInput] = useState('');
+  const [selectedOutput, setSelectedOutput] = useState('');
+  const [deviceError, setDeviceError] = useState('');
+
+  const [activeBotIds, setActiveBotIds] = useState([]);
+  const [botBusyId, setBotBusyId] = useState(null);
+  const [pendingBot, setPendingBot] = useState(null);
+
+  const roomRef = useRef(null);
+  const voiceRoomIdRef = useRef('');
+  const audioElementsRef = useRef(new Map());
+  const deafRef = useRef(false);
+  const generationRef = useRef(0);
+  const activeBotIdsRef = useRef([]);
+
+  const selectedRoom = rooms.find(room => room.id === selectedRoomId) || null;
+  const voiceRoom = rooms.find(room => room.id === voiceRoomId) || null;
+  const handle = user?.userId?.split(':')[0]?.replace(/^@/, '') || '';
+  const displayName = user?.client?.getUser(user.userId)?.displayName || handle || 'کاربر';
+
+  useEffect(() => {
+    activeBotIdsRef.current = activeBotIds;
+  }, [activeBotIds]);
+
+  useEffect(() => {
+    if (!user?.client) {
+      setRooms([]);
+      setSelectedRoomId('');
+      setPresence('online');
+      setMatrixStatus('connecting');
+      return undefined;
+    }
+
+    const client = user.client;
+    const refreshRooms = (syncState) => {
+      if (typeof syncState === 'string') {
+        setMatrixStatus(syncState === 'ERROR' ? 'offline' : (syncState === 'SYNCING' || syncState === 'PREPARED' ? 'online' : 'connecting'));
+      }
+      const next = joinedRooms(client).map(room => ({
+        id: room.roomId,
+        name: room.name || room.getCanonicalAlias?.() || 'گروه بدون نام',
+        room,
+      }));
+      setRooms(next);
+      setSelectedRoomId(current => next.some(room => room.id === current) ? current : (next[0]?.id || ''));
+    };
+
+    client.on(ClientEvent.Sync, refreshRooms);
+    client.on(RoomEvent.MyMembership, refreshRooms);
+    refreshRooms();
+    return () => {
+      client.removeListener(ClientEvent.Sync, refreshRooms);
+      client.removeListener(RoomEvent.MyMembership, refreshRooms);
+    };
+  }, [user]);
+
+  useEffect(() => {
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.enumerateDevices) return undefined;
+    void refreshAudioDevices();
+    const handleDeviceChange = () => void refreshAudioDevices();
+    mediaDevices.addEventListener?.('devicechange', handleDeviceChange);
+    return () => mediaDevices.removeEventListener?.('devicechange', handleDeviceChange);
+  }, []);
+
+  async function refreshAudioDevices() {
+    try {
+      const devices = await navigator.mediaDevices?.enumerateDevices?.();
+      if (!devices) return;
+      const inputs = devices.filter(device => device.kind === 'audioinput').map((device, index) => ({
+        id: device.deviceId,
+        label: device.label || `میکروفون ${index + 1}`,
+      }));
+      const outputs = devices.filter(device => device.kind === 'audiooutput').map((device, index) => ({
+        id: device.deviceId,
+        label: device.label || `بلندگو ${index + 1}`,
+      }));
+      setAudioInputs(inputs);
+      setAudioOutputs(outputs);
+      setSelectedInput(current => inputs.some(device => device.id === current) ? current : (inputs[0]?.id || ''));
+      setSelectedOutput(current => outputs.some(device => device.id === current) ? current : (outputs[0]?.id || ''));
+      setDeviceError('');
+    } catch {
+      setDeviceError('فهرست دستگاه‌های صوتی در دسترس نیست. مجوزهای سیستم را بررسی کن.');
+    }
+  }
+
+  async function createGroup(event) {
+    event.preventDefault();
+    if (!user || groupBusy) return;
+    const name = groupName.trim();
+    const friend = invitee.trim().toLowerCase();
+    if (!name) {
+      setGroupError('برای گروه یک نام وارد کن.');
+      return;
+    }
+    if (friend && !USERNAME_PATTERN.test(friend)) {
+      setGroupError('نام کاربری دوستت معتبر نیست.');
+      return;
+    }
+
+    setGroupBusy(true);
+    setGroupError('');
+    try {
+      const serverName = user.userId.slice(user.userId.indexOf(':') + 1);
+      const inviteUserId = friend ? `@${friend}:${serverName}` : '';
+      const roomId = await createChatRoom(user.client, name, inviteUserId);
+      let matrixRoom = user.client.getRoom(roomId);
+      if (!matrixRoom) {
+        try { matrixRoom = await user.client.joinRoom(roomId); } catch { /* The sync cycle may add it shortly. */ }
+        matrixRoom = matrixRoom || user.client.getRoom(roomId);
+      }
+      setRooms(current => current.some(room => room.id === roomId) ? current : [...current, {
+        id: roomId,
+        name: matrixRoom?.name || name,
+        room: matrixRoom,
+      }]);
+      setSelectedRoomId(roomId);
+      setGroupName('');
+      setInvitee('');
+      setGroupDialogOpen(false);
+      setMobileSidebarOpen(false);
+    } catch (error) {
+      setGroupError(error?.message || 'ساخت گروه انجام نشد. اتصال و نام کاربری دعوت‌شده را بررسی کن.');
+    } finally {
+      setGroupBusy(false);
+    }
+  }
+
+  async function inviteMember(event) {
+    event.preventDefault();
+    const targetGroup = connected ? (voiceRoom || selectedRoom) : selectedRoom;
+    if (!user || !targetGroup || inviteBusy) return;
+    const friend = inviteUsername.trim().toLowerCase();
+    if (!USERNAME_PATTERN.test(friend)) {
+      setInviteError('نام کاربری معتبر نیست.');
+      return;
+    }
+    if (friend === handle) {
+      setInviteError('نمی‌توانی خودت را به گروه دعوت کنی.');
+      return;
+    }
+    setInviteBusy(true);
+    setInviteError('');
+    try {
+      const serverName = user.userId.slice(user.userId.indexOf(':') + 1);
+      await user.client.invite(targetGroup.id, `@${friend}:${serverName}`);
+      setInviteUsername('');
+      setInviteDialogOpen(false);
+    } catch (error) {
+      const message = error?.message || '';
+      setInviteError(message || 'دعوت انجام نشد. ممکن است این حساب وجود نداشته باشد یا سطح دسترسی دعوت را نداشته باشی.');
+    } finally {
+      setInviteBusy(false);
+    }
+  }
+
+  async function acceptInvite(invitedRoom) {
+    try {
+      const joined = await user.client.joinRoom(invitedRoom.roomId) || user.client.getRoom(invitedRoom.roomId);
+      setRooms(current => current.some(room => room.id === invitedRoom.roomId) ? current : [...current, {
+        id: invitedRoom.roomId,
+        name: joined?.name || invitedRoom.name || 'گروه جدید',
+        room: joined,
+      }]);
+      setSelectedRoomId(invitedRoom.roomId);
+      setMobileSidebarOpen(false);
+    } catch {
+      setVoiceError('پذیرفتن دعوت انجام نشد. اتصال سرور را بررسی کن.');
+    }
+  }
+
+  async function rejectInvite(invitedRoom) {
+    try {
+      await user.client.leave(invitedRoom.roomId);
+    } catch {
+      setVoiceError('رد کردن دعوت انجام نشد. دوباره تلاش کن.');
+    }
+  }
+
+  const invites = useMemo(() => user?.client?.getRooms?.().filter(room => (
+    room.getMyMembership() === 'invite' && !room.hasEncryptionStateEvent()
+  )) || [], [user, rooms]);
+
+  async function updatePresence(next) {
+    if (!user || presenceBusy) return;
+    setPresenceBusy(true);
+    try {
+      await setMatrixPresence(user, next);
+      setPresence(next);
+    } catch {
+      setVoiceError('تغییر وضعیت حساب انجام نشد. اتصال را بررسی کن.');
+    } finally {
+      setPresenceBusy(false);
+    }
+  }
+
+  async function botRequest(path, roomId, payload = {}) {
+    if (!user || !roomId) throw new Error('ابتدا وارد یک اتاق صوتی شو.');
+    let response;
+    try {
+      response = await fetchWithTimeout(`${SERVER_ORIGIN}${path}`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${user.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ room_id: roomId, ...payload }),
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError') throw new Error('سرور در زمان مقرر پاسخ نداد. دوباره تلاش کن.');
+      throw error;
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.detail || 'درخواست بات انجام نشد. اتصال و عضویت اتاق را بررسی کن.');
+    return result;
+  }
+
+  function updatePeers(room) {
+    setPeers([
+      {
+        identity: room.localParticipant.identity,
+        name: room.localParticipant.name || displayName || handle || 'شما',
+        isLocal: true,
+        muted: !room.localParticipant.isMicrophoneEnabled,
+      },
+      ...Array.from(room.remoteParticipants.values()).map(participant => ({
+        identity: participant.identity,
+        name: participant.name || 'عضو گروه',
+        isLocal: false,
+        muted: !participant.isMicrophoneEnabled,
+      })),
+    ]);
+  }
+
+  async function leaveVoice() {
+    generationRef.current += 1;
+    const currentRoom = roomRef.current;
+    const currentVoiceRoomId = voiceRoomIdRef.current || voiceRoomId;
+    const active = [...activeBotIdsRef.current];
+    roomRef.current = null;
+    activeBotIdsRef.current = [];
+    setActiveBotIds([]);
+
+    try { await currentRoom?.disconnect(); } catch { /* Local audio cleanup still follows. */ }
+    audioElementsRef.current.forEach(element => {
+      try { element.pause(); } catch { /* The element may already be detached. */ }
+      element.remove();
+    });
+    audioElementsRef.current.clear();
+    setConnected(false);
+    setMuted(true);
+    setDeaf(false);
+    deafRef.current = false;
+    setPeers([]);
+    setVoiceStatus('آماده اتصال');
+    setVoiceRoomId('');
+    voiceRoomIdRef.current = '';
+    setVoiceRoomName('');
+
+    if (user && currentVoiceRoomId) {
+      for (const botId of active) {
+        try {
+          await botRequest(`/api/voice/bots/${encodeURIComponent(botId)}/stop`, currentVoiceRoomId, { bot_id: botId });
+        } catch {
+          setVoiceError('خروج یکی از بات‌ها هنوز تأیید نشده است؛ اتصال کنترل‌کننده را بررسی کن.');
+        }
+      }
+    }
+  }
+
+  async function joinVoice(targetRoom = selectedRoom) {
+    if (!targetRoom || !user || voiceBusy) return;
+    if (roomRef.current && voiceRoomId === targetRoom.id) {
+      setVoicePanelOpen(true);
+      return;
+    }
+    if (roomRef.current) await leaveVoice();
+    setMobileSidebarOpen(false);
+    const trustedTauriOrigin = window.location.protocol === 'tauri:' && window.location.hostname === 'localhost';
+    if ((!window.isSecureContext && !trustedTauriOrigin) || !navigator.mediaDevices?.getUserMedia) {
+      setVoiceError('برای تماس صوتی، برنامه باید از یک مبدأ امن اجرا شود و دسترسی رسانه‌ای سیستم فعال باشد.');
+      setVoicePanelOpen(true);
+      return;
+    }
+
+    setVoiceBusy(true);
+    setVoiceError('');
+    setVoiceStatus('در حال اتصال…');
+    const generation = ++generationRef.current;
+    let nextRoom;
+
+    try {
+      const { Room, RoomEvent, Track } = await import('livekit-client');
+      const response = await fetchWithTimeout(`${SERVER_ORIGIN}/api/voice/token`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${user.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ room_id: targetRoom.id, display_name: displayName || handle }),
+      });
+      const tokenData = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 401) throw new Error('نشست حساب منقضی شده است. دوباره وارد شو.');
+        if (response.status === 403) throw new Error('عضویت این گروه برای ورود به اتاق صوتی تأیید نشد.');
+        throw new Error(tokenData.detail || 'دریافت مجوز تماس از سرور انجام نشد.');
+      }
+      if (generation !== generationRef.current) return;
+
+      nextRoom = new Room({
+        adaptiveStream: false,
+        audioCaptureDefaults: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      roomRef.current = nextRoom;
+      setVoiceRoomId(targetRoom.id);
+      voiceRoomIdRef.current = targetRoom.id;
+      setVoiceRoomName(targetRoom.name);
+
+      nextRoom.on(RoomEvent.TrackSubscribed, (track) => {
+        if (track.kind !== Track.Kind.Audio) return;
+        const element = track.attach();
+        element.autoplay = true;
+        element.playsInline = true;
+        element.muted = deafRef.current;
+        element.dataset.chitotalkAudio = 'true';
+        document.body.appendChild(element);
+        if (selectedOutput && typeof element.setSinkId === 'function') {
+          void element.setSinkId(selectedOutput).catch(() => setDeviceError('انتخاب بلندگو در این سیستم پشتیبانی نمی‌شود.'));
+        } else if (selectedOutput) {
+          setDeviceError('این محیط تغییر بلندگو را پشتیبانی نمی‌کند؛ خروجی پیش‌فرض سیستم استفاده می‌شود.');
+        }
+        audioElementsRef.current.set(track.sid, element);
+        void element.play().catch(() => setVoiceError('برای شنیدن صدای اعضا، یک بار روی صفحه برنامه کلیک کن.'));
+      });
+      nextRoom.on(RoomEvent.TrackUnsubscribed, (track) => {
+        track.detach().forEach(element => element.remove());
+        audioElementsRef.current.delete(track.sid);
+      });
+      nextRoom.on(RoomEvent.ParticipantConnected, () => updatePeers(nextRoom));
+      nextRoom.on(RoomEvent.ParticipantDisconnected, () => updatePeers(nextRoom));
+      nextRoom.on(RoomEvent.TrackMuted, () => updatePeers(nextRoom));
+      nextRoom.on(RoomEvent.TrackUnmuted, () => updatePeers(nextRoom));
+      nextRoom.on(RoomEvent.Reconnecting, () => setVoiceStatus('در حال اتصال مجدد…'));
+      nextRoom.on(RoomEvent.Reconnected, () => {
+        setVoiceStatus('متصل');
+        updatePeers(nextRoom);
+      });
+      nextRoom.on(RoomEvent.Disconnected, () => {
+        if (roomRef.current === nextRoom) void leaveVoice();
+      });
+
+      const rtcConfig = tokenData.ice_servers?.length
+        ? { rtcConfig: { iceServers: tokenData.ice_servers } }
+        : undefined;
+      await nextRoom.connect(tokenData.url, tokenData.token, rtcConfig);
+      if (generation !== generationRef.current) return;
+      await nextRoom.localParticipant.setMicrophoneEnabled(false);
+      if (generation !== generationRef.current) return;
+      setConnected(true);
+      setMuted(true);
+      setVoiceStatus('متصل');
+      updatePeers(nextRoom);
+      setVoicePanelOpen(true);
+      await refreshAudioDevices();
+    } catch (error) {
+      if (nextRoom && roomRef.current !== nextRoom) {
+        try { await nextRoom.disconnect(); } catch { /* A cancelled connection is already closing. */ }
+      }
+      if (generation === generationRef.current) {
+        setVoiceError(error?.name === 'AbortError' ? 'سرور در زمان مقرر پاسخ نداد. اتصال شبکه را بررسی کن.' : (error?.message || 'اتصال صوتی برقرار نشد. تنظیمات شبکه و دستگاه صوتی را بررسی کن.'));
+        await leaveVoice();
+        setVoicePanelOpen(true);
+      }
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
+
+  async function toggleMicrophone() {
+    const currentRoom = roomRef.current;
+    if (!currentRoom || !connected) return;
+    const enable = muted;
+    try {
+      await currentRoom.localParticipant.setMicrophoneEnabled(enable);
+      if (enable && selectedInput) await currentRoom.switchActiveDevice('audioinput', selectedInput, true);
+      setMuted(!enable);
+      updatePeers(currentRoom);
+      if (enable) await refreshAudioDevices();
+      setVoiceError('');
+    } catch (error) {
+      if (error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError') {
+        setVoiceError('دسترسی میکروفون رد شده است. مجوز میکروفون را در تنظیمات مرورگر یا سیستم‌عامل فعال کن.');
+      } else if (error?.name === 'NotFoundError') {
+        setVoiceError('میکروفونی روی این دستگاه پیدا نشد. دستگاه ورودی دیگری انتخاب کن.');
+      } else {
+        setVoiceError('فعال‌سازی میکروفون انجام نشد. اتصال دستگاه و مجوز دسترسی را بررسی کن.');
+      }
+    }
+  }
+
+  function toggleDeafen() {
+    const next = !deafRef.current;
+    deafRef.current = next;
+    setDeaf(next);
+    audioElementsRef.current.forEach(element => { element.muted = next; });
+  }
+
+  async function changeInputDevice(deviceId) {
+    setSelectedInput(deviceId);
+    if (!deviceId || !roomRef.current?.localParticipant?.isMicrophoneEnabled) return;
+    try {
+      await roomRef.current.switchActiveDevice('audioinput', deviceId, true);
+      setDeviceError('');
+    } catch {
+      setDeviceError('تغییر میکروفون انجام نشد. دستگاه انتخاب‌شده را بررسی کن.');
+    }
+  }
+
+  async function changeOutputDevice(deviceId) {
+    setSelectedOutput(deviceId);
+    if (!deviceId) return;
+    const currentRoom = roomRef.current;
+    if (!currentRoom) return;
+    try {
+      const applied = await currentRoom.switchActiveDevice('audiooutput', deviceId, true);
+      if (!applied) {
+        const canSetSink = typeof HTMLMediaElement !== 'undefined' && typeof HTMLMediaElement.prototype.setSinkId === 'function';
+        if (!canSetSink) {
+          setDeviceError('این محیط تغییر بلندگو را پشتیبانی نمی‌کند؛ خروجی پیش‌فرض سیستم استفاده می‌شود.');
+          return;
+        }
+        const elements = [...audioElementsRef.current.values()];
+        await Promise.all(elements.map(element => element.setSinkId(deviceId)));
+      }
+      setDeviceError('');
+    } catch {
+      setDeviceError('انتخاب بلندگو در این مرورگر یا سیستم‌عامل پشتیبانی نمی‌شود.');
+    }
+  }
+
+  function requestBotStart(bot) {
+    if (connected && voiceRoomId) setPendingBot(bot);
+  }
+
+  async function confirmBotStart() {
+    const bot = pendingBot;
+    if (!bot || !user || !voiceRoomId || !connected || botBusyId) return;
+    setBotBusyId(bot.id);
+    setVoiceError('');
+    const generation = generationRef.current;
+    const notice = `${bot.name} به اتاق صوتی می‌پیوندد. حضور بات برای همه اعضا قابل مشاهده است و بات می‌تواند صدا پخش کند.`;
+    try {
+      const announcement = await user.client.sendEvent(voiceRoomId, 'm.room.message', {
+        msgtype: 'm.notice',
+        body: notice,
+        'org.chitotalk.bot_id': bot.id,
+        'org.chitotalk.action': 'start',
+      });
+      const eventId = announcement?.event_id || announcement?.eventId;
+      if (typeof eventId !== 'string' || !eventId.startsWith('$')) throw new Error('اعلان ورود بات در گروه ثبت نشد.');
+      const result = await botRequest(`/api/voice/bots/${encodeURIComponent(bot.id)}/start`, voiceRoomId, {
+        bot_id: bot.id,
+        announcement_event_id: eventId,
+      });
+      if (result?.active !== true) throw new Error('ورود بات از طرف سرور تأیید نشد.');
+      if (generation !== generationRef.current) {
+        await botRequest(`/api/voice/bots/${encodeURIComponent(bot.id)}/stop`, voiceRoomId, { bot_id: bot.id });
+        return;
+      }
+      setActiveBotIds(current => {
+        const next = current.includes(bot.id) ? current : [...current, bot.id];
+        activeBotIdsRef.current = next;
+        return next;
+      });
+    } catch (error) {
+      setVoiceError(error?.message || 'راه‌اندازی بات انجام نشد.');
+    } finally {
+      setBotBusyId(null);
+      setPendingBot(null);
+    }
+  }
+
+  async function stopBot(botId) {
+    if (!voiceRoomId || !user || botBusyId) return;
+    setBotBusyId(botId);
+    try {
+      const result = await botRequest(`/api/voice/bots/${encodeURIComponent(botId)}/stop`, voiceRoomId, { bot_id: botId });
+      if (result?.stopped !== true) throw new Error('خروج بات از اتاق تأیید نشد.');
+      setActiveBotIds(current => {
+        const next = current.filter(id => id !== botId);
+        activeBotIdsRef.current = next;
+        return next;
+      });
+    } catch (error) {
+      setVoiceError(error?.message || 'خاموش‌کردن بات انجام نشد.');
+    } finally {
+      setBotBusyId(null);
+    }
+  }
+
+  async function runBotAction(botId, action) {
+    if (!voiceRoomId || !user || botBusyId) return;
+    setBotBusyId(botId);
+    try {
+      await botRequest(`/api/voice/bots/${encodeURIComponent(botId)}/action`, voiceRoomId, { bot_id: botId, action });
+    } catch (error) {
+      setVoiceError(error?.message || 'اجرای فرمان بات انجام نشد.');
+    } finally {
+      setBotBusyId(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!connected || !user || !voiceRoomId) return undefined;
+    const checkMembership = () => {
+      const activeRoom = user.client.getRoom(voiceRoomId);
+      if (activeRoom && activeRoom.getMyMembership() !== 'join') {
+        setVoiceError('عضویت این گروه تغییر کرده است؛ تماس صوتی بسته شد.');
+        void leaveVoice();
+      }
+    };
+    user.client.on(ClientEvent.Sync, checkMembership);
+    user.client.on(RoomEvent.MyMembership, checkMembership);
+    return () => {
+      user.client.removeListener(ClientEvent.Sync, checkMembership);
+      user.client.removeListener(RoomEvent.MyMembership, checkMembership);
+    };
+  }, [connected, user, voiceRoomId]);
+
+  useEffect(() => {
+    if (!connected || !activeBotIds.length || !user || !voiceRoomId) return undefined;
+    let cancelled = false;
+    const roomId = voiceRoomId;
+    async function heartbeat() {
+      for (const botId of activeBotIds) {
+        try {
+          const response = await fetchWithTimeout(`${SERVER_ORIGIN}/api/voice/bots/${encodeURIComponent(botId)}/heartbeat`, {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { Authorization: `Bearer ${user.accessToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ room_id: roomId, bot_id: botId }),
+          });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error('heartbeat failed');
+          if (!cancelled && !result.active) {
+            setActiveBotIds(current => {
+        const next = current.filter(id => id !== botId);
+        activeBotIdsRef.current = next;
+        return next;
+      });
+            setVoiceError(`${botId} از اتاق صوتی خارج شد.`);
+          }
+        } catch {
+          if (!cancelled) setVoiceError('ارتباط با یکی از بات‌ها موقتاً قطع شده است.');
+        }
+      }
+    }
+    const timer = window.setInterval(() => { void heartbeat(); }, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [connected, activeBotIds, user, voiceRoomId]);
+
+  async function logout() {
+    await leaveVoice();
+    const current = user;
+    setUser(null);
+    setSelectedRoomId('');
+    setVoiceError('');
+    if (current) await closeMatrixSession(current);
+  }
+
+  const memberTargetRoom = connected ? (voiceRoom || selectedRoom) : selectedRoom;
+  const members = memberTargetRoom?.room?.getMembers?.().filter(member => member.membership === 'join') || [];
+  const sortedMembers = [...members].sort((a, b) => {
+    const aName = a.name || a.userId || '';
+    const bName = b.name || b.userId || '';
+    return aName.localeCompare(bName, 'fa');
+  });
+
+  if (!user) return <LoginScreen onSessionChange={setUser} />;
+
+  return (
+    <div className="app-shell" dir="rtl">
+      <aside className="server-rail" aria-label="گروه‌ها">
+        <button className="brand-rail-button" type="button" title="ChitoTalk" aria-label="خانه ChitoTalk">
+          <AudioLines size={25} />
+        </button>
+        <div className="rail-separator" />
+        <div className="server-list">
+          {rooms.map(room => (
+            <button
+              key={room.id}
+              className={`server-icon ${selectedRoomId === room.id ? 'selected' : ''}`}
+              type="button"
+              title={room.name}
+              aria-label={`رفتن به گروه ${room.name}`}
+              aria-current={selectedRoomId === room.id ? 'page' : undefined}
+              onClick={() => { setSelectedRoomId(room.id); setMobileSidebarOpen(false); }}
+            >
+              <span>{room.name.slice(0, 1).toUpperCase()}</span>
+              <i />
+            </button>
+          ))}
+        </div>
+        <button className="server-add-button" type="button" onClick={() => setGroupDialogOpen(true)} title="ساخت گروه" aria-label="ساخت گروه"><Plus size={22} /></button>
+        <div className="rail-bottom">
+          <button type="button" className="rail-user-button" onClick={logout} title="خروج از حساب" aria-label="خروج از حساب"><LogOut size={18} /></button>
+        </div>
+      </aside>
+
+      <aside className={`channel-sidebar ${mobileSidebarOpen ? 'open' : ''}`} aria-label="کانال‌های گروه">
+        <header className="workspace-header">
+          <div className="workspace-heading">
+            <span>گروه فعال</span>
+            <strong>{selectedRoom?.name || 'گروه‌ها'}</strong>
+          </div>
+          <button className="icon-button" type="button" onClick={() => setGroupDialogOpen(true)} title="ساخت گروه" aria-label="ساخت گروه"><Plus size={19} /></button>
+        </header>
+
+        <div className="channel-scroll-area">
+          <section className="channel-section">
+            <div className="channel-section-heading"><span>کانال‌های متنی</span><button type="button" onClick={() => setGroupDialogOpen(true)} aria-label="ساخت گروه جدید" title="ساخت گروه"><Plus size={16} /></button></div>
+            <button className="channel-row active" type="button" disabled={!selectedRoom}>
+              <Hash size={18} /><span>گفت‌وگو</span><span className="channel-active-indicator" />
+            </button>
+          </section>
+
+          <section className="channel-section voice-channel-section">
+            <div className="channel-section-heading"><span>کانال‌های صوتی</span><button type="button" onClick={() => selectedRoom && void joinVoice(selectedRoom)} disabled={!selectedRoom || voiceBusy} aria-label="ایجاد اتاق صوتی" title="ایجاد اتاق صوتی"><Plus size={16} /></button></div>
+            <button className={`channel-row voice-channel-row ${connected && voiceRoomId === selectedRoom?.id ? 'voice-active' : ''}`} type="button" onClick={() => selectedRoom && void joinVoice(selectedRoom)} disabled={!selectedRoom || voiceBusy}>
+              <Volume2 size={18} /><span>اتاق صوتی</span>
+              {connected && voiceRoomId === selectedRoom?.id && <span className="voice-live-dot" aria-label="متصل" />}
+            </button>
+            {connected && <div className="channel-voice-presence"><span className="live-dot" />{voiceRoomName} · {peers.length} نفر در تماس</div>}
+          </section>
+
+          {invites.length > 0 && <section className="channel-section invite-section">
+            <div className="channel-section-heading"><span>دعوت‌های دریافتی</span><span className="invite-count">{invites.length}</span></div>
+            {invites.map(invitedRoom => (
+              <div className="invite-row" key={invitedRoom.roomId}>
+                <span className="invite-room-name">{invitedRoom.name || 'گروه جدید'}</span>
+                <div>
+                  <button type="button" onClick={() => void acceptInvite(invitedRoom)} aria-label="پذیرفتن دعوت" title="پذیرفتن"><Check size={15} /></button>
+                  <button type="button" onClick={() => void rejectInvite(invitedRoom)} aria-label="رد دعوت" title="رد دعوت"><X size={15} /></button>
+                </div>
+              </div>
+            ))}
+          </section>}
+        </div>
+
+        <div className="channel-sidebar-bottom">
+          <div className="voice-quick-card">
+            <div className="voice-quick-top">
+              <span className={`voice-quick-indicator ${connected ? 'connected' : ''}`} />
+              <div><strong>{connected ? 'در اتاق صوتی' : 'اتاق صوتی گروه'}</strong><small>{connected ? voiceRoomName : 'برای شروع تماس وارد شو'}</small></div>
+            </div>
+            {connected
+              ? <button className="voice-quick-button connected" type="button" onClick={() => setVoicePanelOpen(true)}><Headphones size={16} /> نمایش تماس</button>
+              : <button className="voice-quick-button" type="button" disabled={!selectedRoom || voiceBusy} onClick={() => void joinVoice(selectedRoom)}><Radio size={16} /> {voiceBusy ? 'در حال اتصال…' : 'ایجاد و ورود'}</button>}
+          </div>
+
+          <div className="account-panel">
+            <div className="account-avatar">{displayName.slice(0, 1).toUpperCase()}</div>
+            <div className="account-identity"><strong>{displayName}</strong><span>@{handle}</span></div>
+            <label className="presence-select-wrap" title="وضعیت حساب">
+              <span className={`presence-dot ${presence}`} />
+              <select aria-label="وضعیت حساب" value={presence} disabled={presenceBusy} onChange={event => void updatePresence(event.target.value)}>
+                <option value="online">آنلاین</option>
+                <option value="unavailable">مشغول</option>
+                <option value="offline">آفلاین</option>
+              </select>
+              <ChevronDown size={13} />
+            </label>
+            <button className="account-menu-button" type="button" onClick={logout} title="خروج از حساب" aria-label="خروج از حساب"><MoreHorizontal size={19} /></button>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-chat-area">
+        <header className="main-topbar">
+          <div className="main-topbar-title">
+            <button className="icon-button mobile-only" type="button" onClick={() => { setVoicePanelOpen(false); setMobileSidebarOpen(true); }} aria-label="نمایش گروه‌ها و کانال‌ها"><Menu size={19} /></button>
+            <div className="breadcrumb"><span>گروه‌ها</span><span className="breadcrumb-divider">/</span><strong>{selectedRoom?.name || 'خانه'}</strong></div>
+          </div>
+          <div className="main-topbar-actions">
+            <span className={`connection-pill ${matrixStatus}`}><span className="connection-pill-dot" />{matrixStatus === 'online' ? 'Matrix متصل' : matrixStatus === 'offline' ? 'Matrix قطع است' : 'اتصال Matrix'}</span>
+            <button className="icon-button mobile-only" type="button" onClick={() => { setMobileSidebarOpen(false); setVoicePanelOpen(value => !value); }} aria-label="نمایش اتاق صوتی"><Headphones size={18} /></button>
+          </div>
+        </header>
+
+        {voiceError && <div className="global-error" role="alert"><CircleAlert size={16} /><span>{voiceError}</span><button type="button" onClick={() => setVoiceError('')} aria-label="بستن پیام"><X size={15} /></button></div>}
+        <MatrixChat
+          session={user}
+          room={selectedRoom?.room || null}
+          onOpenGroupDialog={() => setGroupDialogOpen(true)}
+        />
+      </main>
+
+      <aside className={`voice-panel ${voicePanelOpen ? 'open' : ''}`} aria-label="اتاق صوتی و اعضا">
+        <header className="voice-panel-header">
+          <div><span className="panel-eyebrow">VOICE CHANNEL</span><h2>اتاق صوتی</h2><p>{connected ? voiceRoomName : selectedRoom?.name || 'گروهی انتخاب نشده'}</p></div>
+          <div className="voice-panel-header-actions">
+            <span className={`voice-state-pill ${connected ? 'connected' : ''}`}><i />{voiceStatus}</span>
+            <button className="icon-button mobile-only" type="button" onClick={() => setVoicePanelOpen(false)} aria-label="بستن پنل صوتی"><X size={17} /></button>
+          </div>
+        </header>
+
+        {!connected ? (
+          <div className="voice-idle-state">
+            <div className="voice-orb"><AudioLines size={30} /></div>
+            <h3>{selectedRoom ? 'آماده‌ای وارد تماس شوی؟' : 'ابتدا یک گروه انتخاب کن'}</h3>
+            <p>با اولین ورود، اتاق صوتی این گروه ساخته و برای اعضای آن قابل دسترسی می‌شود.</p>
+            <button className="voice-join-button" type="button" disabled={!selectedRoom || voiceBusy} onClick={() => void joinVoice(selectedRoom)}>
+              <Headphones size={18} />{voiceBusy ? 'در حال اتصال…' : 'ایجاد و ورود به اتاق'}
+            </button>
+          </div>
+        ) : (
+          <div className="voice-connected-state">
+            <div className="voice-connected-banner"><span className="live-dot" /> تماس زنده · {peers.length} نفر</div>
+            <div className="voice-participant-list">
+              {peers.map(peer => (
+                <div className="voice-participant" key={peer.identity}>
+                  <span className="participant-avatar">{peer.name.slice(0, 1).toUpperCase()}</span>
+                  <span className="participant-name">{peer.name}{peer.isLocal ? ' (شما)' : ''}</span>
+                  <span className={`participant-mic ${peer.muted ? 'muted' : ''}`} title={peer.muted ? 'میکروفون خاموش' : 'میکروفون روشن'}>{peer.muted ? <MicOff size={15} /> : <Mic size={15} />}</span>
+                </div>
+              ))}
+            </div>
+            <div className="voice-controls">
+              <button className={`voice-control-button ${!muted ? 'active' : ''}`} type="button" onClick={() => void toggleMicrophone()} aria-label={muted ? 'روشن کردن میکروفون' : 'خاموش کردن میکروفون'} title={muted ? 'روشن کردن میکروفون' : 'خاموش کردن میکروفون'}>{muted ? <MicOff size={18} /> : <Mic size={18} />}<span>{muted ? 'روشن‌کردن' : 'خاموش‌کردن'}</span></button>
+              <button className={`voice-control-button ${deaf ? 'danger' : ''}`} type="button" onClick={toggleDeafen} aria-label={deaf ? 'وصل کردن صدای خروجی' : 'قطع صدای خروجی'} title={deaf ? 'وصل کردن صدا' : 'قطع صدا'}>{deaf ? <VolumeX size={18} /> : <Volume2 size={18} />}<span>{deaf ? 'وصل صدا' : 'قطع صدا'}</span></button>
+              <button className="voice-control-button leave" type="button" onClick={() => void leaveVoice()} aria-label="خروج از اتاق صوتی" title="خروج از تماس"><LogOut size={18} /><span>خروج</span></button>
+            </div>
+          </div>
+        )}
+
+        <section className="device-settings" aria-label="تنظیمات دستگاه صوتی">
+          <div className="device-settings-heading"><span>دستگاه‌های صوتی</span><button type="button" onClick={() => void refreshAudioDevices()} title="به‌روزرسانی دستگاه‌ها" aria-label="به‌روزرسانی دستگاه‌ها"><Settings size={15} /></button></div>
+          <label htmlFor="audio-input">میکروفون</label>
+          <select id="audio-input" value={selectedInput} onChange={event => void changeInputDevice(event.target.value)} disabled={!audioInputs.length}>
+            {audioInputs.length ? audioInputs.map(device => <option key={device.id || device.label} value={device.id}>{device.label}</option>) : <option value="">میکروفونی شناسایی نشد</option>}
+          </select>
+          <label htmlFor="audio-output">بلندگو</label>
+          <select id="audio-output" value={selectedOutput} onChange={event => void changeOutputDevice(event.target.value)} disabled={!audioOutputs.length}>
+            {audioOutputs.length ? audioOutputs.map(device => <option key={device.id || device.label} value={device.id}>{device.label}</option>) : <option value="">بلندگویی شناسایی نشد</option>}
+          </select>
+          {deviceError && <p className="device-error" role="status">{deviceError}</p>}
+          <p className="device-help">برای شناسایی نام دستگاه‌ها، اجازه میکروفون را یک‌بار فعال کن. دسترسی فقط هنگام روشن‌کردن میکروفون درخواست می‌شود.</p>
+        </section>
+
+        <section className="member-section">
+          <div className="member-section-heading"><span>اعضای {memberTargetRoom?.name || 'گروه'}</span><div><span>{members.length}</span><button type="button" className="member-invite-button" disabled={!memberTargetRoom} onClick={() => { setInviteError(''); setInviteDialogOpen(true); }}><Plus size={13} /> دعوت</button></div></div>
+          {sortedMembers.length ? sortedMembers.map(member => {
+            const memberUser = user.client.getUser?.(member.userId);
+            const memberPresence = memberUser?.presence || 'offline';
+            const name = member.name || memberUser?.displayName || member.userId?.split(':')[0]?.replace(/^@/, '') || 'عضو گروه';
+            return <div className="group-member-row" key={member.userId}>
+              <span className="group-member-avatar">{name.slice(0, 1).toUpperCase()}<i className={`presence-dot ${memberPresence}`} /></span>
+              <span className="group-member-name">{name}</span>
+              {member.userId === user.userId && <small>شما</small>}
+            </div>;
+          }) : <p className="members-empty">اعضای گروه این‌جا نمایش داده می‌شوند.</p>}
+        </section>
+
+        <div className="voice-tools">
+          <details className="voice-tool-details">
+            <summary><Volume2 size={16} /> افکت‌ها و کلیپ‌های صوتی <ChevronDown size={15} /></summary>
+            <div className="voice-tool-content"><div><Soundboard room={roomRef.current} connected={connected} onError={setVoiceError} /></div></div>
+          </details>
+          <details className="voice-tool-details">
+            <summary><Bell size={16} /> بات‌های صوتی <ChevronDown size={15} /></summary>
+            <div className="voice-tool-content"><div><VoiceBots
+              roomId={voiceRoomId}
+              roomName={voiceRoomName}
+              user={user}
+              connected={connected}
+              activeBotIds={activeBotIds}
+              busyBotId={botBusyId}
+              onStart={requestBotStart}
+              onStop={stopBot}
+              onAction={runBotAction}
+            /></div></div>
+          </details>
+        </div>
+      </aside>
+
+      {(mobileSidebarOpen || (voicePanelOpen && window.matchMedia?.('(max-width: 980px)').matches)) && <button className="mobile-scrim" type="button" onClick={() => { setMobileSidebarOpen(false); setVoicePanelOpen(false); }} aria-label="بستن پنل" />}
+
+      {groupDialogOpen && <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !groupBusy) setGroupDialogOpen(false); }}>
+        <section className="app-modal" role="dialog" aria-modal="true" aria-labelledby="create-group-title" onKeyDown={event => { if (event.key === 'Escape' && !groupBusy) setGroupDialogOpen(false); }}>
+          <div className="modal-heading"><div><span className="modal-icon"><Plus size={19} /></span><h2 id="create-group-title">ساخت گروه جدید</h2></div><button className="icon-button" type="button" onClick={() => setGroupDialogOpen(false)} disabled={groupBusy} aria-label="بستن"><X size={18} /></button></div>
+          <p>گروه خصوصی ساخته می‌شود و گفت‌وگوی آن بلافاصله باز خواهد شد. اتاق صوتی از همین صفحه قابل ایجاد است.</p>
+          <form onSubmit={createGroup} className="create-group-form">
+            <label htmlFor="group-name">نام گروه</label>
+            <input id="group-name" autoFocus required maxLength={80} value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="مثلاً دوستان دانشگاه" />
+            <label htmlFor="group-invite">دعوت عضو با نام کاربری <span>اختیاری</span></label>
+            <input id="group-invite" value={invitee} onChange={event => setInvitee(event.target.value)} placeholder="مثلاً ali_123" pattern="[a-z][a-z0-9._-]{2,23}" dir="ltr" />
+            <small>عضو دعوت‌شده باید حساب ChitoTalk داشته باشد.</small>
+            {groupError && <p className="form-error" role="alert">{groupError}</p>}
+            <div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setGroupDialogOpen(false)} disabled={groupBusy}>انصراف</button><button className="primary-button" type="submit" disabled={groupBusy}>{groupBusy ? <span className="spinner" /> : <Plus size={17} />}{groupBusy ? 'در حال ساخت…' : 'ساخت گروه و ورود'}</button></div>
+          </form>
+        </section>
+      </div>}
+
+      {inviteDialogOpen && <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !inviteBusy) setInviteDialogOpen(false); }}>
+        <section className="app-modal compact-modal" role="dialog" aria-modal="true" aria-labelledby="invite-member-title" onKeyDown={event => { if (event.key === 'Escape' && !inviteBusy) setInviteDialogOpen(false); }}>
+          <div className="modal-heading"><div><span className="modal-icon"><Plus size={19} /></span><h2 id="invite-member-title">دعوت عضو به گروه</h2></div><button className="icon-button" type="button" onClick={() => setInviteDialogOpen(false)} disabled={inviteBusy} aria-label="بستن"><X size={18} /></button></div>
+          <p>نام کاربری عضو را وارد کن. دعوت فقط در صورتی انجام می‌شود که سطح دسترسی Matrix اجازه دعوت بدهد.</p>
+          <form onSubmit={inviteMember} className="create-group-form">
+            <label htmlFor="invite-member-username">نام کاربری</label>
+            <input id="invite-member-username" autoFocus required maxLength={24} value={inviteUsername} onChange={event => setInviteUsername(event.target.value)} placeholder="مثلاً ali_123" pattern="[a-z][a-z0-9._-]{2,23}" dir="ltr" />
+            {inviteError && <p className="form-error" role="alert">{inviteError}</p>}
+            <div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setInviteDialogOpen(false)} disabled={inviteBusy}>انصراف</button><button className="primary-button" type="submit" disabled={inviteBusy}>{inviteBusy ? <span className="spinner" /> : <Plus size={17} />}{inviteBusy ? 'در حال دعوت…' : 'ارسال دعوت'}</button></div>
+          </form>
+        </section>
+      </div>}
+
+      {pendingBot && <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !botBusyId) setPendingBot(null); }}>
+        <section className="app-modal compact-modal" role="dialog" aria-modal="true" aria-labelledby="bot-confirm-title">
+          <div className="modal-heading"><div><span className="modal-icon"><Radio size={19} /></span><h2 id="bot-confirm-title">افزودن بات صوتی</h2></div><button className="icon-button" type="button" onClick={() => setPendingBot(null)} disabled={Boolean(botBusyId)} aria-label="بستن"><X size={18} /></button></div>
+          <p><strong>{pendingBot.name}</strong> با نام مشخص وارد اتاق می‌شود و حضورش برای همه اعضا قابل مشاهده است. این بات فقط صدای خودش را پخش می‌کند.</p>
+          <div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setPendingBot(null)} disabled={Boolean(botBusyId)}>انصراف</button><button className="primary-button" type="button" onClick={() => void confirmBotStart()} disabled={Boolean(botBusyId)}>{botBusyId ? <span className="spinner" /> : <Check size={17} />}{botBusyId ? 'در حال ورود…' : 'تأیید و ورود بات'}</button></div>
+        </section>
+      </div>}
+    </div>
+  );
+}
+
+createRoot(document.getElementById('root')).render(<App />);

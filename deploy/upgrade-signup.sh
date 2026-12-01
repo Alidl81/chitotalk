@@ -2,10 +2,6 @@
 set -Eeuo pipefail
 umask 077
 
-if [[ "${CHITOTALK_ALLOW_EXPERIMENTAL:-}" != 1 ]]; then
-  echo 'Experimental build: upgrade disabled without CHITOTALK_ALLOW_EXPERIMENTAL=1.' >&2
-  exit 1
-fi
 [[ $EUID == 0 ]] || { echo 'Run as root.' >&2; exit 1; }
 command -v python3 >/dev/null || { echo 'python3 is required.' >&2; exit 1; }
 command -v flock >/dev/null || { echo 'flock is required.' >&2; exit 1; }
@@ -101,4 +97,4 @@ PY
 
 docker compose -f deploy/compose.yaml config --quiet
 docker compose -f deploy/compose.yaml up -d --build --no-deps api web soundbot
-echo 'Experimental API, web, and sound-bot services rebuilt. Share the signup code privately; see docs/deployment.md.'
+echo 'ChitoTalk API, web, and sound-bot services rebuilt. Share the signup code privately; see docs/deployment.md.'

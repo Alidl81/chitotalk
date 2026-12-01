@@ -21,7 +21,9 @@ from backend.bot_contract import BOT_REGISTRY, BotManifest, bot_identity, get_bo
 
 ORIGIN = os.getenv('CHITOTALK_PUBLIC_ORIGIN', '').rstrip('/')
 WINDOWS_DESKTOP_ORIGIN = 'https://tauri.localhost'
-ALLOWED_ORIGINS = [origin for origin in (ORIGIN, WINDOWS_DESKTOP_ORIGIN) if origin]
+LINUX_DESKTOP_ORIGIN = 'tauri://localhost'
+VITE_DEV_ORIGINS = ('http://localhost:5173', 'http://127.0.0.1:5173')
+ALLOWED_ORIGINS = [origin for origin in (ORIGIN, WINDOWS_DESKTOP_ORIGIN, LINUX_DESKTOP_ORIGIN, *VITE_DEV_ORIGINS) if origin]
 MATRIX_BASE = os.getenv('MATRIX_BASE_URL', '').rstrip('/')
 LK_KEY = os.getenv('LIVEKIT_API_KEY', '')
 LK_SECRET = os.getenv('LIVEKIT_API_SECRET', '')

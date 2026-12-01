@@ -7,7 +7,7 @@ ChitoTalk's small, reviewed voice-bot framework lets a member add a registered b
 - Every bot has an entry in `backend/bot_contract.py` with its name, description, allowed capabilities, and fixed actions.
 - Each entry has one reviewed implementation in `backend/bot_service.py`; the service checks the registry at startup.
 - A bot has a separate visible identity per voice room and a short-lived token with `canSubscribe=false`, `canPublishData=false`, no room administration, and no recording permission.
-- The current `soundboard` demo publishes two generated tones. Local user clips stay on the user's device.
+- The built-in `soundboard` bot publishes two generated tones. Local user clips stay on the user's device.
 - A bot can publish into the call but cannot hear other people through this framework. The VPS still handles normal call media as part of operating the service.
 
 This is not a public bot marketplace. Do not accept bot source code, URLs, or package names from users. Adding executable server code changes the trusted codebase and requires review of code, dependencies, permissions, and resource limits.

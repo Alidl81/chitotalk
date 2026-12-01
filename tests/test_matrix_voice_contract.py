@@ -74,6 +74,28 @@ class MatrixVoiceContract(unittest.TestCase):
                 self.assertEqual(r.status_code,expected,r.text)
                 self.assertNotIn('token',r.json())
 
+    def test_linux_tauri_cors_preflight_is_allowed(self):
+        response = self.client.options(
+            '/api/voice/token',
+            headers={
+                'Origin': 'tauri://localhost',
+                'Access-Control-Request-Method': 'POST',
+                'Access-Control-Request-Headers': 'authorization,content-type',
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers.get('access-control-allow-origin'), 'tauri://localhost')
+
+    def test_vite_development_origin_is_allowed_for_local_voice_requests(self):
+        response = self.issue(origin='http://localhost:5173')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers.get('access-control-allow-origin'), 'http://localhost:5173')
+
+    def test_linux_tauri_origin_is_allowed_for_desktop_voice_requests(self):
+        response = self.issue(origin='tauri://localhost')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers.get('access-control-allow-origin'), 'tauri://localhost')
+
     def test_wrong_origin_and_bad_room_are_rejected_before_contacting_matrix(self):
         self.assertEqual(self.issue(origin='https://attacker.example').status_code,403)
         self.assertEqual(self.issue(room='not-a-matrix-room').status_code,422)

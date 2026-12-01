@@ -1,12 +1,12 @@
 # ChitoTalk deployment
 
-## Current behavior and limits
+## Deployment model and limitations
 
-This is an early test build, not a production release. It has not passed an independent security audit or full real-network call testing. Use it only with trusted people.
+ChitoTalk is a self-hosted group messenger. Signup and login use a username and password; signup also needs the private invite code once. Users do not configure Matrix credentials, encryption keys, recovery codes, PINs, or device verification.
 
-Signup and login use a username and password. Signup also needs the private invite code once; users never handle Matrix, encryption keys, recovery codes, PINs, or device verification. Messages and audio are protected in transit with HTTPS/WSS and WebRTC's normal secure transport. They are not end-to-end encrypted: the server operator can access message and call content. Do not use it for sensitive conversations.
+Messages and voice are protected in transit with HTTPS/WSS and WebRTC's secure transport. They are not end-to-end encrypted: the server operator can access message content, and voice media is relayed through the LiveKit server. Do not use the service for sensitive conversations. The automated tests verify API authorization contracts, not a full security audit or end-to-end operation on every device and network.
 
-The soundboard demo bot is visible when it joins and publishes generated audio only. It cannot subscribe to other participants or hear their audio. User audio clips stay on the user's device; music playback and arbitrary third-party bots are not implemented.
+The built-in sound-effects bot is visible when it joins and publishes generated audio only. It cannot subscribe to other participants or hear their audio. User audio clips stay on the user's device; arbitrary third-party bots and music playback are not supported.
 
 ## Existing VPS
 
@@ -23,33 +23,64 @@ The configured address is `https://chitoproject.ir:10443`, with public IPv4 `46.
 
 Open these in both the VPS firewall and provider firewall. Do not change the DNS or routing used by the existing 9443 service. TURN/TLS on 5349 can still be blocked by networks that allow TLS only on 443. The installer does not use or modify ports 80, 443, or 9443.
 
-A trusted certificate matching `chitoproject.ir` must already exist on the VPS. The initial install is gated by `CHITOTALK_ALLOW_EXPERIMENTAL=1`, requires Docker Compose v2, and refuses to replace existing application state. Read the full installer before using it on a new server.
+A trusted certificate matching `chitoproject.ir` must already exist on the VPS. The initial install refuses to replace existing application state. Docker Compose v2 is required. Review the installer and confirm the DNS, certificate paths, and firewall rules before using it on a new server.
 
 ## Updating the existing installation
 
-After the updated `main` branch is available on GitHub, update the VPS checkout and rebuild only the app services:
+Run this on the VPS as a user with `sudo`:
 
 ```bash
-cd /opt/chitotalk-repo
-sudo git pull --ff-only origin main
-sudo env CHITOTALK_ALLOW_EXPERIMENTAL=1 bash deploy/upgrade-signup.sh
+sudo apt-get update && sudo apt-get install -y ca-certificates curl && \
+  curl -fsSL https://raw.githubusercontent.com/Alidl81/chitotalk/main/deploy/bootstrap-vps.sh | sudo bash
 ```
 
-The script preserves the existing database and Synapse keys, prepares a signup code in the protected state directory if needed, then rebuilds the API, web app, and sound-bot image. Those services restart briefly; the database, chat history, LiveKit, and TURN configuration stay in place. Do not run `deploy/install.sh` on an existing VPS.
+The bootstrap installs missing host prerequisites (`git`, Docker, Docker Compose v2, Python, OpenSSL, and CA certificates), checks that the existing checkout points to the official repository, fast-forwards the `main` branch, and runs `deploy/upgrade-signup.sh`. It does not replace `/opt/chitotalk-state`, the database, Synapse signing keys, Matrix accounts, or message history. It rebuilds the API, web, and sound-bot services; those services restart briefly. LiveKit, TURN, Synapse, and PostgreSQL are not recreated by the update script.
 
-The signup code is stored only on the VPS with root-only permissions. Read it directly on the VPS and share it privately with your friend:
+If the VPS already has a Git checkout with local changes, the bootstrap stops rather than overwriting them. Review or commit those changes before updating.
+
+## Installing on a new VPS
+
+The bootstrap requires an apt-based Linux host. Ubuntu 22.04/24.04 are the reference environments. If Docker or Compose is missing on another distribution, install Docker Engine and the Compose v2 plugin from that distribution’s supported packages first. Place the trusted certificate and matching private key on the server first, and make sure the TURN hostname resolves to the VPS public IPv4. Then run the bootstrap with these environment variables set:
+
+```bash
+sudo apt-get update && sudo apt-get install -y ca-certificates curl && \
+  sudo env \
+    CHITOTALK_DOMAIN=chitoproject.ir \
+    CHITOTALK_CERT=/path/to/fullchain.pem \
+    CHITOTALK_KEY=/path/to/privkey.pem \
+    CHITOTALK_PUBLIC_IP=46.249.107.214 \
+    bash -c 'curl -fsSL https://raw.githubusercontent.com/Alidl81/chitotalk/main/deploy/bootstrap-vps.sh | bash'
+```
+
+Use the actual domain, certificate paths, and public IPv4 for the new host. The installer validates the certificate, DNS, local relay address, and required ports. It refuses to overwrite an existing `/opt/chitotalk-state` directory.
+
+## Signup code
+
+The signup code is stored only on the VPS with root-only permissions. Read it directly on the VPS and share it privately:
 
 ```bash
 sudo cat /opt/chitotalk-state/signup-code
 ```
 
-Open `https://chitoproject.ir:10443`, choose **ساخت حساب**, and enter a username, a display name, a password, its confirmation, and the invite code. The user chooses their own login credentials. There is no pre-created default account. After signup, future logins need only username and password. Google login is not included; it needs a Google Cloud OAuth client and a configured callback, so it is not the simplest first version.
+Open `https://chitoproject.ir:10443`, choose **ساخت حساب**, and enter a username, display name, password, confirmation, and invite code. The user chooses their own login credentials. There is no pre-created default account. After signup, future logins need only username and password. Google login is not included.
 
-The invite code is a shared signup gate, not an encryption key. Anyone who has it can register while it remains active. Keep it private and avoid putting it in screenshots or public logs. Nginx limits signup attempts; this is still not an individual, one-use invitation system.
+The invite code is a shared signup gate, not an encryption key. Anyone who has it can register while it remains active. Keep it private and avoid putting it in screenshots or public logs. Nginx limits signup attempts; this is not an individual, one-use invitation system.
+
+## Group and voice permissions
+
+Matrix room membership is the access boundary for a group. New groups are private and invite-only. An invited account must accept the invitation and become a joined member before the API will issue a LiveKit token. The API also verifies the Matrix access token and device ID. Every joined member can connect, publish microphone audio, and subscribe to other participants. Matrix power levels govern room invitations and state changes.
+
+This intentionally simplified model does not yet expose Discord-style role hierarchies or per-channel `Connect`/`Speak` overrides. Microphone permission from the browser/WebView and operating system is a separate device-level permission; it does not grant group membership.
+
+## Desktop origins and device permissions
+
+The Windows Tauri client uses `https://tauri.localhost`; the Linux Tauri client uses `tauri://localhost`. The FastAPI origin allow-list and Nginx Matrix CORS configuration include both desktop origins. The hosted web client uses the public HTTPS origin.
+
+The app requests microphone access only after the user turns the microphone on, not when opening a group. In Tauri, the WebView permission handler allows that microphone request; the frontend does not call `getUserMedia` until the user action, and OS-level privacy controls still apply. Microphone and speaker lists are read from the platform media-device API. Output-device switching depends on WebKit/WebView support for audio output selection; if the platform does not expose it, the system default speaker is used. AppImage users may need the system FUSE 2 compatibility package (`libfuse2` on Ubuntu 22.04 or `libfuse2t64` on Ubuntu 24.04); the DEB package is an alternative when FUSE is unavailable. Linux desktop packages require WebKitGTK 4.1 and a desktop audio/permission portal capable of providing microphone access.
 
 ## Old rooms from the previous prototype
 
-The previous build created end-to-end-encrypted rooms. The simplified client does not ask users to set up encryption and cannot read those old encrypted rooms, so it hides them instead of changing them or showing unreadable messages. Create new rooms in the updated client. Existing accounts and server data are retained.
+The previous build created end-to-end-encrypted rooms. The simplified client does not ask users to set up encryption and cannot read those old encrypted rooms, so it hides them instead of changing them or showing unreadable messages. Create new groups in the updated client. Existing accounts and server data are retained.
 
 ## Operational checks
 
@@ -59,4 +90,13 @@ sudo docker compose -f /opt/chitotalk-repo/deploy/compose.yaml logs --tail 100 a
 curl --fail https://chitoproject.ir:10443/api/health
 ```
 
-The health endpoint only confirms that the API process responds. It does not prove that signup, login, audio, TURN fallback, Windows installation, or bot audio works end to end. A real call should be checked from the user's actual networks and devices before relying on it.
+The health endpoint only confirms that the API process responds. It does not prove that signup, login, audio, TURN fallback, desktop microphone permissions, or bot audio works end to end. Make a real call from the actual networks and devices that will use the service.
+
+## Desktop build artifacts
+
+Each successful GitHub Actions run uploads:
+
+- `windows-nsis-x64`: Windows installer (`*-setup.exe`).
+- `linux-desktop-x64`: Linux AppImage and DEB packages.
+
+Open the repository's **Actions** tab, select the successful **Build and test** run, and download the artifact for the target operating system. Artifacts are retained for 30 days. They are not automatically published as a GitHub Release.

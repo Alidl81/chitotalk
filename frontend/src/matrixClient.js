@@ -2,13 +2,29 @@ import { createClient, ClientEvent, RoomEvent } from 'matrix-js-sdk';
 
 const SERVER_ORIGIN = (typeof __CHITOTALK_SERVER_ORIGIN__ === 'string' ? __CHITOTALK_SERVER_ORIGIN__ : '') || globalThis.location?.origin || '';
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+function hasSecureAppContext() {
+  if (globalThis.isSecureContext) return true;
+  const location = globalThis.location;
+  return location?.protocol === 'tauri:' && location?.hostname === 'localhost';
+}
+
 export function normalizeUsername(username) { return String(username || '').trim().toLowerCase(); }
 
 // Tokens and passwords are held only for the current page session.
 export async function openMatrixSession(user, password, onUpdate) {
-  if (!globalThis.isSecureContext) throw new Error('برای ورود و استفاده از برنامه، اتصال HTTPS لازم است.');
+  if (!hasSecureAppContext()) throw new Error('برای ورود و استفاده از برنامه، اتصال امن HTTPS لازم است.');
   const auth = createClient({ baseUrl: SERVER_ORIGIN });
-  const login = await auth.loginRequest({ type: 'm.login.password', identifier: { type: 'm.id.user', user }, password, initial_device_display_name: 'ChitoTalk web' });
+  const login = await auth.loginRequest({ type: 'm.login.password', identifier: { type: 'm.id.user', user }, password, initial_device_display_name: /Tauri/i.test(globalThis.navigator?.userAgent || '') ? 'ChitoTalk Desktop' : 'ChitoTalk Web' });
   const client = createClient({ baseUrl: SERVER_ORIGIN, accessToken: login.access_token, userId: login.user_id, deviceId: login.device_id });
   try {
     client.on(ClientEvent.Sync, onUpdate);
@@ -23,11 +39,17 @@ export async function openMatrixSession(user, password, onUpdate) {
 }
 
 export async function registerAccount({ username, displayName, password, inviteCode }) {
-  if (!globalThis.isSecureContext) throw new Error('برای ساخت حساب، اتصال HTTPS لازم است.');
-  const response = await fetch(`${SERVER_ORIGIN}/api/auth/register`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, display_name: displayName, password, invite_code: inviteCode }),
-  });
+  if (!hasSecureAppContext()) throw new Error('برای ساخت حساب، اتصال امن HTTPS لازم است.');
+  let response;
+  try {
+    response = await fetchWithTimeout(`${SERVER_ORIGIN}/api/auth/register`, {
+    method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, display_name: displayName, password, invite_code: inviteCode }),
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw new Error('سرور در زمان مقرر پاسخ نداد. دوباره تلاش کن.');
+    throw error;
+  }
   if (!response.ok) {
     let body;
     try { body = await response.json(); } catch { /* Keep a generic error. */ }

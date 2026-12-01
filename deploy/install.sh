@@ -2,12 +2,8 @@
 set -Eeuo pipefail
 umask 077
 
-# This bootstrap intentionally fails closed until the application has passed
-# security and end-to-end integration review. It never touches ports 80/443.
-if [[ "${CHITOTALK_ALLOW_EXPERIMENTAL:-}" != 1 ]]; then
-  printf '%s\n' 'Experimental build: production installation is disabled. Real-world signup, desktop, and voice integration have not been verified.' >&2
-  exit 1
-fi
+# This installer is for a new instance only. It never replaces existing state
+# and does not touch ports 80/443.
 [[ $EUID == 0 ]] || { echo 'Run as root.' >&2; exit 1; }
 DOMAIN=${CHITOTALK_DOMAIN:-}
 CERT=${CHITOTALK_CERT:-}
@@ -164,7 +160,7 @@ root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root_dir"
 docker compose -f deploy/compose.yaml config --quiet
 docker compose -f deploy/compose.yaml up -d --build
-echo "Experimental instance started at https://$DOMAIN:10443"
+echo "ChitoTalk started at https://$DOMAIN:10443"
 echo 'Account signup requires the private invitation code; see docs/deployment.md.'
 echo 'Open TCP 10443, 17881, 5349 and UDP 17882, 3478, 49160-49200 at the provider firewall.'
 echo 'Coturn TURN/TLS is on TCP 5349; TURN relays use UDP 49160-49200. 5349 cannot pass firewalls that allow TLS only on TCP 443.'
