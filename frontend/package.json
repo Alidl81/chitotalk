@@ -10,7 +10,8 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build --ci --target x86_64-pc-windows-msvc --bundles nsis",
-    "tauri:build:linux": "tauri build --ci --bundles appimage,deb"
+    "tauri:build:linux": "tauri build --ci --bundles appimage,deb",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5",
