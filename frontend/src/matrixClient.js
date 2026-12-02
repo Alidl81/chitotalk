@@ -38,13 +38,13 @@ export async function openMatrixSession(user, password, onUpdate) {
   }
 }
 
-export async function registerAccount({ username, displayName, password, inviteCode }) {
+export async function registerAccount({ username, displayName, password }) {
   if (!hasSecureAppContext()) throw new Error('برای ساخت حساب، اتصال امن HTTPS لازم است.');
   let response;
   try {
     response = await fetchWithTimeout(`${SERVER_ORIGIN}/api/auth/register`, {
     method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, display_name: displayName, password, invite_code: inviteCode }),
+      body: JSON.stringify({ username, display_name: displayName, password }),
     });
   } catch (error) {
     if (error?.name === 'AbortError') throw new Error('سرور در زمان مقرر پاسخ نداد. دوباره تلاش کن.');
@@ -53,7 +53,7 @@ export async function registerAccount({ username, displayName, password, inviteC
   if (!response.ok) {
     let body;
     try { body = await response.json(); } catch { /* Keep a generic error. */ }
-    throw new Error(typeof body?.detail === 'string' ? body.detail : 'ساخت حساب انجام نشد. اطلاعات و کد دعوت را بررسی کن.');
+    throw new Error(typeof body?.detail === 'string' ? body.detail : 'ساخت حساب انجام نشد. اطلاعات واردشده را بررسی کن.');
   }
   return response.json();
 }

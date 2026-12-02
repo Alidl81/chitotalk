@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sendChatMessage } from '../src/matrixClient.js';
+import { registerAccount, sendChatMessage } from '../src/matrixClient.js';
 
 test('sends a message in a joined room without asking the user to manage keys', async () => {
   const sent = [];
@@ -24,4 +24,41 @@ test('refuses sending when the account has not joined the room', async () => {
   const client = { getRoom: () => ({ getMyMembership: () => 'invite', hasEncryptionStateEvent: () => false }), sendTextMessage: () => calls++ };
   await assert.rejects(sendChatMessage(client, '!room:example.org', 'hello'));
   assert.equal(calls, 0);
+});
+
+
+test('registers an account without sending an invitation code', async () => {
+  const previous = {
+    location: Object.getOwnPropertyDescriptor(globalThis, 'location'),
+    secure: Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext'),
+    fetch: Object.getOwnPropertyDescriptor(globalThis, 'fetch'),
+  };
+  let requestBody;
+  try {
+    Object.defineProperty(globalThis, 'location', {
+      configurable: true,
+      value: { origin: 'https://chitoproject.ir:10443', protocol: 'https:' },
+    });
+    Object.defineProperty(globalThis, 'isSecureContext', { configurable: true, value: true });
+    globalThis.fetch = async (_url, options) => {
+      requestBody = JSON.parse(options.body);
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    await registerAccount({ username: 'alice', displayName: 'Alice', password: 'correct-horse-battery' });
+    assert.deepEqual(requestBody, {
+      username: 'alice',
+      display_name: 'Alice',
+      password: 'correct-horse-battery',
+    });
+    assert.equal('invite_code' in requestBody, false);
+  } finally {
+    for (const [key, descriptor] of Object.entries(previous)) {
+      const property = key === 'secure' ? 'isSecureContext' : key;
+      if (descriptor) Object.defineProperty(globalThis, property, descriptor);
+      else delete globalThis[property];
+    }
+  }
 });

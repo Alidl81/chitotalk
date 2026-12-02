@@ -4,6 +4,7 @@ ChitoTalk is a self-hosted group messenger with text chat and live voice rooms. 
 
 ## Product behavior
 
+- **Accounts:** anyone can create an account with a username, display name, and password. No invitation code is required. Signup requests are rate-limited at the web gateway.
 - **Groups:** create a private group, optionally invite an existing ChitoTalk user, and open the group's chat immediately. Each group is backed by a Matrix room.
 - **Text chat:** ordinary text messages, room invitations, message history loading, member list, and presence. The default text channel is **گفت‌وگو**.
 - **Voice rooms:** each group has a corresponding LiveKit voice room. The room is created automatically when the first member connects. Chat navigation remains available while connected to voice.
@@ -28,7 +29,7 @@ The interface rules, layout tokens, motion system, and release acceptance checks
 
 ## Deployment
 
-The existing VPS deployment is served at `https://chitoproject.ir:10443`. ChitoTalk uses TCP 10443, 17881, and 5349 plus UDP 17882, 3478, and 49160–49200. It does not claim or modify ports 80, 443, or 9443. The VPS operator must configure DNS, the provider firewall, and a trusted certificate. TURN/TLS on 5349 may not work on networks that only allow TLS through port 443.
+The web app is configured at `https://chitoproject.ir:10443`. The same address is used by the hosted web client and desktop builds. ChitoTalk uses TCP 10443, 17881, and 5349 plus UDP 17882, 3478, and 49160–49200. It does not claim or modify ports 80, 443, or 9443. The VPS operator must configure DNS, the provider firewall, and a trusted certificate. TURN/TLS on 5349 may not work on networks that only allow TLS through port 443.
 
 For the existing VPS, the update bootstrap installs missing host prerequisites, updates the Git checkout, and rebuilds the app services without replacing stored accounts or messages:
 

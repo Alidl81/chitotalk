@@ -11,7 +11,6 @@ export function LoginScreen({ onSessionChange }) {
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
-  const [inviteCode, setInviteCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -33,7 +32,6 @@ export function LoginScreen({ onSessionChange }) {
           username: normalizedUsername,
           displayName: displayName.trim(),
           password,
-          inviteCode: inviteCode.trim(),
         });
         accountCreated = true;
         setMode('login');
@@ -43,7 +41,6 @@ export function LoginScreen({ onSessionChange }) {
         const session = await openMatrixSession(normalizedUsername, password, () => {});
         setPassword('');
         setConfirmation('');
-        setInviteCode('');
         onSessionChange(session);
       } catch (loginError) {
         if (accountCreated) {
@@ -56,7 +53,7 @@ export function LoginScreen({ onSessionChange }) {
     } catch (requestError) {
       const message = requestError?.message || '';
       setError(message || (mode === 'register'
-        ? 'ساخت حساب انجام نشد. نام کاربری و کد دعوت را بررسی کن.'
+        ? 'ساخت حساب انجام نشد. نام کاربری، نام نمایشی و رمز عبور را بررسی کن.'
         : 'ورود انجام نشد. نام کاربری و رمز عبور را بررسی کن.'));
     } finally {
       setBusy(false);
@@ -72,9 +69,9 @@ export function LoginScreen({ onSessionChange }) {
         </div>
         <div className="auth-intro">
           <span className="auth-kicker"><Sparkles size={14} /> ارتباط نزدیک‌تر، ساده‌تر</span>
-          <h1 id="auth-title">{mode === 'register' ? 'به جمع خودت دعوت کن' : 'خوش برگشتی'}</h1>
+          <h1 id="auth-title">{mode === 'register' ? 'ساخت حساب رایگان' : 'خوش برگشتی'}</h1>
           <p>{mode === 'register'
-            ? 'یک حساب بساز و گروهت را با دوستانت شکل بده.'
+            ? 'حساب خودت را بساز و گفت‌وگو را شروع کن؛ بدون نیاز به دعوت‌نامه.'
             : 'وارد شو تا گفت‌وگوها و اتاق‌های صوتی گروهت را ببینی.'}</p>
         </div>
 
@@ -119,9 +116,7 @@ export function LoginScreen({ onSessionChange }) {
           {mode === 'register' && <>
             <label htmlFor="auth-confirmation">تکرار رمز عبور</label>
             <input id="auth-confirmation" required type="password" autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} />
-            <label htmlFor="auth-invite">کد دعوت</label>
-            <input id="auth-invite" required autoComplete="off" value={inviteCode} onChange={event => setInviteCode(event.target.value)} placeholder="کد دعوت را از مدیر گروه بگیر" dir="ltr" />
-            <p className="field-help">رمز عبور باید حداقل ۸ کاراکتر داشته باشد. کد دعوت فقط برای ساخت حساب لازم است.</p>
+            <p className="field-help">رمز عبور باید حداقل ۸ کاراکتر داشته باشد.</p>
           </>}
 
           {error && <p className="form-error" role="alert">{error}</p>}

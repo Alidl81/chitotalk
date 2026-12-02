@@ -54,17 +54,11 @@ sudo apt-get update && sudo apt-get install -y ca-certificates curl && \
 
 Use the actual domain, certificate paths, and public IPv4 for the new host. The installer validates the certificate, DNS, local relay address, and required ports. It refuses to overwrite an existing `/opt/chitotalk-state` directory.
 
-## Signup code
+## Account signup
 
-The signup code is stored only on the VPS with root-only permissions. Read it directly on the VPS and share it privately:
+Account creation is open: a user chooses a username, display name, and password. No invitation code or administrator-provided secret is required. The web gateway rate-limits registration attempts by client IP, and Synapse remains private behind the API. Existing installations are migrated automatically by `deploy/upgrade-signup.sh`, which removes the obsolete signup-code setting while preserving the Synapse registration secret, accounts, messages, and other service keys.
 
-```bash
-sudo cat /opt/chitotalk-state/signup-code
-```
-
-Open `https://chitoproject.ir:10443`, choose **ساخت حساب**, and enter a username, display name, password, confirmation, and invite code. The user chooses their own login credentials. There is no pre-created default account. After signup, future logins need only username and password. Google login is not included.
-
-The invite code is a shared signup gate, not an encryption key. Anyone who has it can register while it remains active. Keep it private and avoid putting it in screenshots or public logs. Nginx limits signup attempts; this is not an individual, one-use invitation system.
+Open the web app at `https://chitoproject.ir:10443` and choose **ساخت حساب**. After signup, the user is signed in automatically; future logins need only username and password. Google login is not included.
 
 ## Group and voice permissions
 

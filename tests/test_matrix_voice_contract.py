@@ -10,7 +10,7 @@ import json
 import os
 import unittest
 
-os.environ.update(CHITOTALK_PUBLIC_ORIGIN='http://localhost:8000', MATRIX_BASE_URL='http://matrix.internal:8008', LIVEKIT_API_KEY='test-key', LIVEKIT_API_SECRET='s' * 32, LIVEKIT_PUBLIC_URL='ws://localhost:7880', CHITOTALK_SIGNUP_CODE='c' * 48, SYNAPSE_REGISTRATION_SECRET='r' * 64)
+os.environ.update(CHITOTALK_PUBLIC_ORIGIN='http://localhost:8000', MATRIX_BASE_URL='http://matrix.internal:8008', LIVEKIT_API_KEY='test-key', LIVEKIT_API_SECRET='s' * 32, LIVEKIT_PUBLIC_URL='ws://localhost:7880', SYNAPSE_REGISTRATION_SECRET='r' * 64)
 import httpx
 from fastapi.testclient import TestClient
 from backend import app as backend

@@ -1,4 +1,4 @@
-"""Matrix-backed invite registration, voice authorization and bot control.
+"""Matrix-backed public registration, voice authorization and bot control.
 
 Signup credentials are forwarded only to the private Synapse service.
 """
@@ -28,7 +28,6 @@ MATRIX_BASE = os.getenv('MATRIX_BASE_URL', '').rstrip('/')
 LK_KEY = os.getenv('LIVEKIT_API_KEY', '')
 LK_SECRET = os.getenv('LIVEKIT_API_SECRET', '')
 LK_URL = os.getenv('LIVEKIT_PUBLIC_URL', '')
-SIGNUP_CODE = os.getenv('CHITOTALK_SIGNUP_CODE', '')
 REGISTRATION_SECRET = os.getenv('SYNAPSE_REGISTRATION_SECRET', '')
 LK_INTERNAL_URL = os.getenv('LIVEKIT_INTERNAL_URL', '').rstrip('/')
 BOT_SERVICE_URL = os.getenv('BOT_SERVICE_URL', '').rstrip('/')
@@ -46,7 +45,7 @@ app.add_middleware(
 )
 
 def validate_config():
-    if not all((ORIGIN, MATRIX_BASE, LK_KEY, LK_SECRET, LK_URL, SIGNUP_CODE, REGISTRATION_SECRET)):
+    if not all((ORIGIN, MATRIX_BASE, LK_KEY, LK_SECRET, LK_URL, REGISTRATION_SECRET)):
         raise RuntimeError('Missing required ChitoTalk configuration')
     origin = urlparse(ORIGIN)
     if origin.scheme not in ('https', 'http') or not origin.netloc or origin.path or origin.query or origin.fragment:
@@ -63,8 +62,8 @@ def validate_config():
         raise RuntimeError('WSS is required in production')
     if len(LK_SECRET) < 32:
         raise RuntimeError('LiveKit secret must be at least 32 characters')
-    if len(SIGNUP_CODE) < 24 or len(REGISTRATION_SECRET) < 24:
-        raise RuntimeError('Signup code and registration secret must be at least 24 characters')
+    if len(REGISTRATION_SECRET) < 24:
+        raise RuntimeError('Registration secret must be at least 24 characters')
     bot_values = (LK_INTERNAL_URL, BOT_SERVICE_URL, BOT_INTERNAL_SECRET)
     if any(bot_values) and not all(bot_values):
         raise RuntimeError('Incomplete ChitoBot service configuration')
@@ -104,7 +103,7 @@ async def response_security(request: Request, call_next):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError):
-    # Validation messages must never echo password or invitation code inputs.
+    # Validation messages must never echo password or legacy signup-field inputs.
     return JSONResponse({'detail':'Invalid request'}, status_code=422,
                         headers={'Cache-Control':'no-store'})
 
@@ -113,7 +112,8 @@ class SignupRequest(BaseModel):
     username: str = Field(min_length=3, max_length=24)
     display_name: str = Field(min_length=1, max_length=48)
     password: str = Field(min_length=8, max_length=128)
-    invite_code: str = Field(min_length=1, max_length=256)
+    # Optional legacy field: older desktop clients may still send it. It is ignored.
+    invite_code: str | None = Field(default=None, max_length=256)
 
 class VoiceRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -376,14 +376,13 @@ def health():
 
 @app.post('/api/auth/register', status_code=201)
 async def register(data: SignupRequest):
-    # Synapse alone stores password hashes. The shared secret stays server-side.
+    # Public signup: no invitation code is required. Synapse alone stores password
+    # hashes; the registration shared secret stays server-side. The optional legacy
+    # invite_code field is accepted for older desktop clients but is never checked.
     try:
-        invite_bytes = data.invite_code.encode('utf-8')
         password_bytes = data.password.encode('utf-8')
     except UnicodeError:
         raise HTTPException(422,'Invalid request')
-    if not hmac.compare_digest(invite_bytes, SIGNUP_CODE.encode('utf-8')):
-        raise HTTPException(403,'Unable to register')
     if not re.fullmatch(r'[a-z][a-z0-9._-]{2,23}', data.username):
         raise HTTPException(422,'Invalid request')
     name=data.display_name.strip()
