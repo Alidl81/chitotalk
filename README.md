@@ -8,7 +8,7 @@ ChitoTalk is a self-hosted group messenger with text chat and live voice rooms. 
 - **Groups:** create a private group, optionally invite an existing ChitoTalk user, and open the group's chat immediately. Each group is backed by a Matrix room.
 - **Text chat:** ordinary text messages, room invitations, message history loading, member list, and presence. The default text channel is **گفت‌وگو**.
 - **Voice rooms:** each group has a corresponding LiveKit voice room. The room is created automatically when the first member connects. Chat navigation remains available while connected to voice.
-- **Audio devices:** microphone and speaker discovery, input/output selection where supported, microphone permission on activation, mute, deafen, and reconnect state.
+- **Audio devices:** microphone and speaker discovery, input/output selection where supported, microphone permission on voice-channel join, muted-by-default entry, mute, deafen, and reconnect state.
 - **Soundboard:** users can play local audio clips into a call and bind keyboard shortcuts. Clip files stay on the user's device; sound is heard by people in that room.
 - **Voice bots:** a built-in, visible sound-effects bot can publish generated audio but cannot subscribe to or hear other participants. Arbitrary third-party bot uploads and music playback are not supported.
 - **Desktop:** Windows NSIS installer and Linux AppImage/DEB packages are built by GitHub Actions. The Windows installer is unsigned; Linux packages are not signed.

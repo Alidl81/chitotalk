@@ -27,6 +27,25 @@ function mediaDeviceErrorMessage(error) {
   return MEDIA_DEVICE_ERRORS[failure] || 'دسترسی به دستگاه صوتی با خطا روبه‌رو شد.';
 }
 
+/**
+ * Ask for the browser microphone permission at the moment a user joins a
+ * voice channel. The preview stream is stopped immediately so joining does
+ * not publish audio until the user turns the microphone on.
+ */
+async function requestVoiceMicrophonePermission(deviceId = '') {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    return { granted: false, message: 'این محیط به دسترسی میکروفون دسترسی ندارد.' };
+  }
+  try {
+    const audio = deviceId ? { deviceId: { exact: deviceId } } : true;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio });
+    stream.getTracks().forEach(track => track.stop());
+    return { granted: true, message: '' };
+  } catch (error) {
+    return { granted: false, message: mediaDeviceErrorMessage(error) };
+  }
+}
+
 async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -362,6 +381,7 @@ function App() {
     setVoiceStatus('در حال اتصال…');
     const generation = ++generationRef.current;
     let nextRoom;
+    let microphoneWarning = '';
 
     try {
       const response = await fetchWithTimeout(`${SERVER_ORIGIN}/api/voice/token`, {
@@ -379,6 +399,12 @@ function App() {
         if (response.status === 403) throw new Error('عضویت این گروه برای ورود به اتاق صوتی تأیید نشد.');
         throw new Error(tokenData.detail || 'دریافت مجوز تماس از سرور انجام نشد.');
       }
+      if (generation !== generationRef.current) return;
+
+      // Request the permission while the join action is still in progress.
+      // A denied microphone must not prevent a user from joining as a listener.
+      const permission = await requestVoiceMicrophonePermission(selectedInput);
+      if (!permission.granted) microphoneWarning = permission.message;
       if (generation !== generationRef.current) return;
 
       nextRoom = new LiveKitRoom({
@@ -450,6 +476,9 @@ function App() {
       updatePeers(nextRoom);
       setVoicePanelOpen(true);
       await refreshAudioDevices();
+      if (microphoneWarning) {
+        setVoiceError(`${microphoneWarning} تماس بدون میکروفون ادامه یافت.`);
+      }
     } catch (error) {
       if (nextRoom && roomRef.current !== nextRoom) {
         try { await nextRoom.disconnect(); } catch { /* A cancelled connection is already closing. */ }
