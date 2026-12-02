@@ -29,17 +29,22 @@ test('sends a message in a joined room without asking the user to manage keys', 
   const sent = [];
   const client = {
     getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => false }),
+    getCrypto: () => ({}),
     sendTextMessage: async (...args) => sent.push(args),
   };
   await sendChatMessage(client, '!room:example.org', 'hello');
   assert.deepEqual(sent, [['!room:example.org', 'hello']]);
 });
 
-test('refuses sending into a historical encrypted room instead of silently changing it', async () => {
-  let calls = 0;
-  const client = { getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => true }), sendTextMessage: () => calls++ };
-  await assert.rejects(sendChatMessage(client, '!old:example.org', 'hello'));
-  assert.equal(calls, 0);
+test('sends into an encrypted room after Rust crypto has been initialized', async () => {
+  const sent = [];
+  const client = {
+    getRoom: () => ({ getMyMembership: () => 'join', hasEncryptionStateEvent: () => true }),
+    getCrypto: () => ({}),
+    sendTextMessage: async (...args) => sent.push(args),
+  };
+  await sendChatMessage(client, '!old:example.org', 'hello');
+  assert.deepEqual(sent, [['!old:example.org', 'hello']]);
 });
 
 test('refuses sending when the account has not joined the room', async () => {

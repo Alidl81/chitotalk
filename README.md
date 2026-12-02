@@ -6,7 +6,7 @@ ChitoTalk is a self-hosted group messenger with text chat and live voice rooms. 
 
 - **Accounts:** anyone can create an account with a username, display name, and password. No invitation code is required. Signup requests are rate-limited at the web gateway.
 - **Groups:** create a private group, optionally invite an existing ChitoTalk user, and open the group's chat immediately. Each group is backed by a Matrix room.
-- **Text chat:** ordinary text messages, room invitations, message history loading, member list, and presence. The default text channel is **گفت‌وگو**.
+- **Text chat:** Rust-backed Matrix end-to-end encryption, room invitations, message history loading, member list, and presence. The default text channel is **گفت‌وگو**.
 - **Voice rooms:** each group has a corresponding LiveKit voice room. The room is created automatically when the first member connects. Chat navigation remains available while connected to voice.
 - **Audio devices:** microphone and speaker discovery, input/output selection where supported, microphone permission on activation, mute, deafen, and reconnect state.
 - **Soundboard:** users can play local audio clips into a call and bind keyboard shortcuts. Clip files stay on the user's device; sound is heard by people in that room.
@@ -61,4 +61,4 @@ For local browser development, run `npm run dev`. By default, Vite proxies `/api
 
 ## Privacy and account safety
 
-Messages and voice use encrypted network transport, but they are not end-to-end encrypted. The server operator can access message content, and voice is relayed through the media server. Keep the service limited to people you trust, protect the VPS and its backups, and never commit passwords, access tokens, TURN secrets, certificates, or real user data. A voice bot is visible to call participants and is treated as a room participant while active.
+Text rooms created by the current client use Matrix Rust crypto for end-to-end message encryption. Browser and Linux clients keep the crypto store in password-protected IndexedDB; Windows stores its local store key with the signed-in Windows profile. The server still sees room membership and message metadata, and voice media is relayed through LiveKit rather than end-to-end encrypted. A voice bot is visible to call participants and is treated as a room participant while active. Protect the VPS and its backups, and never commit passwords, access tokens, TURN secrets, certificates, or real user data.

@@ -278,7 +278,7 @@ function App() {
   }
 
   const invites = useMemo(() => user?.client?.getRooms?.().filter(room => (
-    room.getMyMembership() === 'invite' && !room.hasEncryptionStateEvent()
+    room.getMyMembership() === 'invite'
   )) || [], [user, rooms]);
 
   async function updatePresence(next) {
@@ -958,4 +958,34 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+class AppErrorBoundary extends React.Component {
+  state = { error: null };
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('ChitoTalk render error', error, info);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    const detail = this.state.error?.message || String(this.state.error);
+    return (
+      <main className="auth-screen" dir="rtl">
+        <section className="auth-card" role="alert" aria-labelledby="render-error-title">
+          <div className="auth-brand"><span className="brand-wordmark">Chito<span>Talk</span></span></div>
+          <div className="auth-intro">
+            <h1 id="render-error-title">نمایش برنامه با خطا روبه‌رو شد</h1>
+            <p>نشست فعلی را تازه‌سازی کن؛ اگر مشکل ادامه داشت دوباره وارد شو.</p>
+          </div>
+          <p className="form-error">{detail}</p>
+          <button className="auth-submit" type="button" onClick={() => window.location.reload()}>تازه‌سازی صفحه</button>
+        </section>
+      </main>
+    );
+  }
+}
+
+createRoot(document.getElementById('root')).render(<AppErrorBoundary><App /></AppErrorBoundary>);

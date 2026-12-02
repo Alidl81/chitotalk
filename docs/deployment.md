@@ -2,9 +2,9 @@
 
 ## Deployment model and limitations
 
-ChitoTalk is a self-hosted group messenger. Anyone can sign up with a username, display name, and password; no invitation code is required. Users do not configure Matrix credentials, encryption keys, recovery codes, PINs, or device verification.
+ChitoTalk is a self-hosted group messenger. Anyone can sign up with a username, display name, and password; no invitation code is required. The client signs in with the normal Matrix username and password, then initializes the Matrix Rust crypto store automatically. Browser and Linux builds use password-protected IndexedDB; the Windows build uses a DPAPI-protected local store key. Users do not manage recovery keys in the current UI.
 
-Messages and voice are protected in transit with HTTPS/WSS and WebRTC's secure transport. They are not end-to-end encrypted: the server operator can access message content, and voice media is relayed through the LiveKit server. Do not use the service for sensitive conversations. The automated tests verify API authorization contracts, not a full security audit or end-to-end operation on every device and network.
+Text rooms created by the current client use Matrix end-to-end encryption. The server still sees room membership and event metadata, and voice media is relayed through LiveKit rather than end-to-end encrypted. The automated tests verify API authorization contracts, not a full security audit or end-to-end operation on every device and network.
 
 The built-in sound-effects bot is visible when it joins and publishes generated audio only. It cannot subscribe to other participants or hear their audio. User audio clips stay on the user's device; arbitrary third-party bots and music playback are not supported.
 
@@ -74,7 +74,7 @@ Joining a voice room requests microphone access once, then immediately stops the
 
 ## Old rooms from the previous prototype
 
-The previous build created end-to-end-encrypted rooms. The simplified client does not ask users to set up encryption and cannot read those old encrypted rooms, so it hides them instead of changing them or showing unreadable messages. Create new groups in the updated client. Existing accounts and server data are retained.
+Older encrypted rooms remain on the server and are shown when the account is joined. A device can decrypt them when its Rust crypto store contains the required room keys; without those local keys, the affected messages stay unreadable rather than being changed or silently downgraded. Existing accounts and server data are retained.
 
 ## Operational checks
 

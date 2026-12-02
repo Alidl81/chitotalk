@@ -1,5 +1,5 @@
-// Only joined groups are shown. Historical encrypted rooms are kept
-// on the server and are not silently downgraded by the simple client.
+// Only joined groups are shown. Rust crypto is initialized before sync, so
+// encrypted rooms remain first-class groups in the workspace.
 export function joinedRooms(client) {
-  return client.getRooms().filter(room => room.getMyMembership() === 'join' && !room.hasEncryptionStateEvent());
+  return client.getRooms().filter(room => room.getMyMembership() === 'join');
 }

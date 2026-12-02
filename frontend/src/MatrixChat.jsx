@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ClientEvent, RoomEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEventEvent, RoomEvent } from 'matrix-js-sdk';
 import { ArrowUp, Hash, MessageCircle, Plus, ShieldCheck, Sparkles } from 'lucide-react';
 import { openMatrixSession, registerAccount, sendChatMessage } from './matrixClient.js';
 
@@ -161,10 +161,12 @@ export default function MatrixChat({ session, room, onOpenGroupDialog }) {
     client.on(ClientEvent.Sync, update);
     client.on(RoomEvent.Timeline, update);
     client.on(RoomEvent.MyMembership, update);
+    client.on(MatrixEventEvent.Decrypted, update);
     return () => {
       client.removeListener(ClientEvent.Sync, update);
       client.removeListener(RoomEvent.Timeline, update);
       client.removeListener(RoomEvent.MyMembership, update);
+      client.removeListener(MatrixEventEvent.Decrypted, update);
     };
   }, [session]);
 
@@ -181,10 +183,9 @@ export default function MatrixChat({ session, room, onOpenGroupDialog }) {
     if (!room) return [];
     return room.getLiveTimeline().getEvents()
       .filter(event => {
-        if (event.isEncrypted?.()) return false;
-        if (event.getType() !== 'm.room.message') return false;
+        if (event.getType() !== 'm.room.message' && !event.isEncrypted?.()) return false;
         const type = event.getContent()?.msgtype;
-        return type === 'm.text' || type === 'm.notice';
+        return event.isEncrypted?.() || type === 'm.text' || type === 'm.notice';
       });
   }, [room, revision]);
 
@@ -292,13 +293,14 @@ export default function MatrixChat({ session, room, onOpenGroupDialog }) {
             <p>این‌جا اولین پیام گروهت را بفرست.</p>
           </div>
         ) : events.map((event, index) => {
-          const content = event.getContent() || {};
+          const content = event.isEncrypted?.() ? (event.getClearContent?.() || {}) : (event.getContent() || {});
           const sender = event.getSender();
           const member = room.getMember?.(sender);
           const user = session.client.getUser?.(sender);
           const senderName = member?.name || user?.displayName || sender?.split(':')[0]?.replace(/^@/, '') || 'عضو گروه';
           const own = sender === session.userId;
           const notice = content.msgtype === 'm.notice';
+          const body = content.body || (event.isEncrypted?.() ? 'پیام رمزگذاری‌شده در حال رمزگشایی است…' : '');
           const timestamp = event.getTs?.();
           const date = formatMessageDate(timestamp);
           const showDate = date && date !== previousDate;
@@ -310,7 +312,7 @@ export default function MatrixChat({ session, room, onOpenGroupDialog }) {
                 <div className="message-avatar" aria-hidden="true">{senderName.slice(0, 1).toUpperCase()}</div>
                 <div className="message-body">
                   <div className="message-meta"><strong>{own ? 'شما' : senderName}</strong><time dateTime={timestamp ? new Date(timestamp).toISOString() : undefined}>{formatMessageTime(timestamp)}</time></div>
-                  <p>{content.body || ''}</p>
+                  <p>{body}</p>
                 </div>
               </article>
             </React.Fragment>

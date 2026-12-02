@@ -1,5 +1,5 @@
 # Desktop sign-in and local data
 
-This file replaces notes for an earlier encrypted-chat prototype. Those recovery keys, device verification steps, and local crypto-store keys are not part of the current simple ChitoTalk sign-in flow.
+The current app uses a normal username and password and initializes Matrix Rust crypto automatically. It does not ask users to create a PIN, recovery key, or encryption identity. The browser and Linux desktop store the crypto database in password-protected IndexedDB; the Windows desktop stores its local crypto key with Windows DPAPI for the signed-in user.
 
-The current app uses a normal username and password. It does not ask users to create a PIN, recovery key, or encryption identity. The login session is held in the running app; users can sign in again after restarting it. Messages and call audio use secure transport but remain readable by the server operator.
+The login session is held in the running app; users can sign in again after restarting it. Matrix text rooms use end-to-end encryption when the local room keys are available. Call audio is relayed through LiveKit and remains readable to the media server.
