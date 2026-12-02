@@ -414,6 +414,7 @@ function App() {
       nextRoom = new LiveKitRoom({
         adaptiveStream: false,
         audioCaptureDefaults: {
+          deviceId: selectedInput || undefined,
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
