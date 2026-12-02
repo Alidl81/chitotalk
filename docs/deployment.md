@@ -2,7 +2,7 @@
 
 ## Deployment model and limitations
 
-ChitoTalk is a self-hosted group messenger. Signup and login use a username and password; signup also needs the private invite code once. Users do not configure Matrix credentials, encryption keys, recovery codes, PINs, or device verification.
+ChitoTalk is a self-hosted group messenger. Anyone can sign up with a username, display name, and password; no invitation code is required. Users do not configure Matrix credentials, encryption keys, recovery codes, PINs, or device verification.
 
 Messages and voice are protected in transit with HTTPS/WSS and WebRTC's secure transport. They are not end-to-end encrypted: the server operator can access message content, and voice media is relayed through the LiveKit server. Do not use the service for sensitive conversations. The automated tests verify API authorization contracts, not a full security audit or end-to-end operation on every device and network.
 
