@@ -38,15 +38,29 @@ registration_secret = registration_lines[0].split(':', 1)[1].strip().strip('"').
 if len(registration_secret) != 64 or any(ch not in '0123456789abcdef' for ch in registration_secret):
     fail('Existing Synapse registration secret has an unexpected format; no changes made.')
 contents = env_path.read_text(encoding='utf-8')
+original_contents = contents
 secrets = [line.split('=', 1)[1] for line in contents.splitlines() if line.startswith('SYNAPSE_REGISTRATION_SECRET=')]
 if len(secrets) != 1 or secrets[0] != registration_secret:
     fail('Registration secret differs from Synapse config; no changes made.')
+
+# Older installs advertised LiveKit at the HTTPS root even though Nginx
+# proxies signaling through /rtc. Migrate only that exact root URL; preserve
+# every other service setting and refuse ambiguous env files.
+env_lines = contents.splitlines(keepends=True)
+livekit_indexes = [index for index, line in enumerate(env_lines) if line.startswith('LIVEKIT_PUBLIC_URL=')]
+if len(livekit_indexes) != 1:
+    fail('Could not safely identify LIVEKIT_PUBLIC_URL; no changes made.')
+livekit_index = livekit_indexes[0]
+livekit_value = env_lines[livekit_index].split('=', 1)[1].strip()
+if livekit_value.startswith('wss://') and livekit_value.endswith(':10443'):
+    env_lines[livekit_index] = f'LIVEKIT_PUBLIC_URL={livekit_value}/rtc\n'
+    contents = ''.join(env_lines)
 if code_path.is_symlink():
     fail('Signup code path is a symlink; no changes made.')
 if code_path.exists() and not code_path.is_file():
     fail('Signup code path is not a regular file; no changes made.')
 new_content = ''.join(line for line in contents.splitlines(keepends=True) if not line.startswith('CHITOTALK_SIGNUP_CODE='))
-if new_content != contents:
+if new_content != original_contents:
     fd, temp_name = tempfile.mkstemp(prefix='.secrets.', dir=state)
     try:
         os.fchmod(fd, 0o600)

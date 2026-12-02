@@ -14,7 +14,7 @@ The configured address is `https://chitoproject.ir:10443`, with public IPv4 `46.
 
 | Protocol | Ports | Purpose |
 |---|---|---|
-| TCP | 10443 | Website, account API, and LiveKit signaling |
+| TCP | 10443 | Website, account API, and LiveKit signaling (`/rtc` WebSocket path) |
 | TCP | 17881 | LiveKit TURN/control service |
 | TCP | 5349 | TURN over TLS |
 | UDP | 17882 | LiveKit media |
@@ -70,7 +70,7 @@ This intentionally simplified model does not yet expose Discord-style role hiera
 
 The Windows Tauri client uses `https://tauri.localhost`; the Linux Tauri client uses `tauri://localhost`. The FastAPI origin allow-list and Nginx Matrix CORS configuration include both desktop origins. The hosted web client uses the public HTTPS origin.
 
-The app requests microphone access only after the user turns the microphone on, not when opening a group. In Tauri, the WebView permission handler allows that microphone request; the frontend does not call `getUserMedia` until the user action, and OS-level privacy controls still apply. Microphone and speaker lists are read from the platform media-device API. Output-device switching depends on WebKit/WebView support for audio output selection; if the platform does not expose it, the system default speaker is used. AppImage users may need the system FUSE 2 compatibility package (`libfuse2` on Ubuntu 22.04 or `libfuse2t64` on Ubuntu 24.04); the DEB package is an alternative when FUSE is unavailable. Linux desktop packages require WebKitGTK 4.1 and a desktop audio/permission portal capable of providing microphone access.
+Joining a voice room requests microphone access once, then immediately stops the temporary capture so the call starts muted. If the user denies it, they can still join as a listener and retry from the microphone control. In Tauri, the WebView permission handler allows that microphone request, and OS-level privacy controls still apply. Microphone and speaker lists are read from the platform media-device API. Output-device switching depends on WebKit/WebView support for audio output selection; if the platform does not expose it, the system default speaker is used. AppImage users may need the system FUSE 2 compatibility package (`libfuse2` on older Ubuntu releases or `libfuse2t64` on Ubuntu 24.04); the DEB package is an alternative when FUSE is unavailable. Linux desktop packages require WebKitGTK 4.1 and a desktop audio/permission portal capable of providing microphone access.
 
 ## Old rooms from the previous prototype
 

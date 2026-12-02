@@ -157,6 +157,33 @@ function App() {
     }
   }
 
+  // Ask for the browser/WebView microphone permission when the user joins a
+  // voice room. The permission is requested once, then every track is stopped
+  // immediately so joining still starts muted. This also unlocks real device
+  // labels for enumerateDevices() on browsers that redact them before consent.
+  async function primeMicrophonePermission() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return { granted: false, message: 'این محیط دسترسی به میکروفون را پشتیبانی نمی‌کند؛ به‌صورت شنونده وارد می‌شوی.' };
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false,
+      });
+      stream.getTracks().forEach(track => track.stop());
+      await refreshAudioDevices();
+      return { granted: true, message: '' };
+    } catch (error) {
+      if (error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError') {
+        return { granted: false, message: 'مجوز میکروفون رد شد؛ به‌صورت شنونده وارد می‌شوی. هر زمان خواستی می‌توانی مجوز را از تنظیمات فعال کنی.' };
+      }
+      if (error?.name === 'NotFoundError') {
+        return { granted: false, message: 'میکروفونی پیدا نشد؛ به‌صورت شنونده وارد می‌شوی.' };
+      }
+      return { granted: false, message: 'دسترسی میکروفون آماده نشد؛ به‌صورت شنونده وارد می‌شوی.' };
+    }
+  }
+
   async function createGroup(event) {
     event.preventDefault();
     if (!user || groupBusy) return;
@@ -359,11 +386,14 @@ function App() {
 
     setVoiceBusy(true);
     setVoiceError('');
-    setVoiceStatus('در حال اتصال…');
+    setVoiceStatus('درخواست مجوز میکروفون…');
     const generation = ++generationRef.current;
     let nextRoom;
 
     try {
+      const microphone = await primeMicrophonePermission();
+      if (microphone.message) setVoiceError(microphone.message);
+      setVoiceStatus('در حال دریافت مجوز تماس…');
       const response = await fetchWithTimeout(`${SERVER_ORIGIN}/api/voice/token`, {
         method: 'POST',
         cache: 'no-store',

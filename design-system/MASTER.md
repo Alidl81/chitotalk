@@ -11,7 +11,7 @@ This design system documents the implemented React/Tauri interface. It adapts th
 - **Text channel:** each group exposes a default `گفت‌وگو` channel.
 - **Voice channel:** each group maps to one LiveKit room derived from its Matrix room ID. The first member to connect causes the media room to be created.
 - **Navigation invariant:** changing the selected chat group does not disconnect an already active voice room. The voice panel always identifies the group currently carrying the call.
-- **Permission invariant:** microphone permission is requested when the user explicitly enables the microphone, not when they open a group or the voice panel.
+- **Permission invariant:** joining a voice room requests microphone permission once, then stops the temporary capture so the call starts muted. Turning the microphone on later never needs a second prompt when permission was granted; a denial keeps the user in the room as a listener.
 
 ## Visual direction
 

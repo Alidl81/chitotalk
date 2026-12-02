@@ -29,7 +29,7 @@ The interface rules, layout tokens, motion system, and release acceptance checks
 
 ## Deployment
 
-The web app is configured at `https://chitoproject.ir:10443`. The same address is used by the hosted web client and desktop builds. ChitoTalk uses TCP 10443, 17881, and 5349 plus UDP 17882, 3478, and 49160–49200. It does not claim or modify ports 80, 443, or 9443. The VPS operator must configure DNS, the provider firewall, and a trusted certificate. TURN/TLS on 5349 may not work on networks that only allow TLS through port 443.
+The web app is configured at `https://chitoproject.ir:10443`. LiveKit signaling uses the same host through the `/rtc` WebSocket path; desktop builds use the same endpoint. ChitoTalk uses TCP 10443, 17881, and 5349 plus UDP 17882, 3478, and 49160–49200. It does not claim or modify ports 80, 443, or 9443. The VPS operator must configure DNS, the provider firewall, and a trusted certificate. TURN/TLS on 5349 may not work on networks that only allow TLS through port 443.
 
 For the existing VPS, the update bootstrap installs missing host prerequisites, updates the Git checkout, and rebuilds the app services without replacing stored accounts or messages:
 
