@@ -7,7 +7,7 @@ command -v python3 >/dev/null || { echo 'python3 is required.' >&2; exit 1; }
 command -v flock >/dev/null || { echo 'flock is required.' >&2; exit 1; }
 docker info >/dev/null 2>&1 || { echo 'Docker daemon is not available.' >&2; exit 1; }
 docker compose version >/dev/null || { echo 'Docker Compose v2 is required.' >&2; exit 1; }
-root_dir=$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)
+root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root_dir"
 state=/opt/chitotalk-state
 [[ -d "$state" && ! -L "$state" && -f "$state/secrets.env" && ! -L "$state/secrets.env" && -f "$state/synapse/chitotalk.yaml" && ! -L "$state/synapse/chitotalk.yaml" ]] || { echo 'Existing state/config not found or unsafe; refusing to proceed.' >&2; exit 1; }
