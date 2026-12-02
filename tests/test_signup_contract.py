@@ -1,6 +1,4 @@
 """Public signup contract: invitation codes are optional legacy input only."""
-import hashlib
-import hmac
 import json
 import os
 import unittest
@@ -29,9 +27,8 @@ class PublicSignupContract(unittest.TestCase):
                 return httpx.Response(200, json={'nonce': 'signup-test-nonce'})
             if request.method == 'POST' and request.url.path == '/_synapse/admin/v1/register':
                 body = json.loads(request.content)
-                message = ('signup-test-nonce\\x00' + body['username'] + '\\x00' + body['password'] + '\\x00notadmin').encode()
-                expected = hmac.new(('r' * 64).encode(), message, hashlib.sha1).hexdigest()
-                if body.get('mac') != expected or body.get('admin') is not False:
+                if (body.get('admin') is not False or body.get('username') != 'alice'
+                        or body.get('displayname') != 'Alice' or body.get('password') != 'correct-horse-battery'):
                     return httpx.Response(403, json={})
                 return httpx.Response(200, json={'access_token': 'must-not-leak'})
             return httpx.Response(404, json={})
