@@ -1,4 +1,6 @@
 """Public signup contract: invitation codes are optional legacy input only."""
+import hashlib
+import hmac
 import json
 import os
 import unittest
@@ -27,9 +29,19 @@ class PublicSignupContract(unittest.TestCase):
                 return httpx.Response(200, json={'nonce': 'signup-test-nonce'})
             if request.method == 'POST' and request.url.path == '/_synapse/admin/v1/register':
                 body = json.loads(request.content)
-                if (body.get('admin') is not False or body.get('username') != 'alice'
-                        or body.get('displayname') != 'Alice' or body.get('password') != 'correct-horse-battery'):
+                message = (
+                    b'signup-test-nonce\x00'
+                    + body.get('username', '').encode()
+                    + b'\x00'
+                    + body.get('password', '').encode()
+                    + b'\x00notadmin'
+                )
+                expected = hmac.new(('r' * 64).encode(), message, hashlib.sha1).hexdigest()
+                if (body.get('mac') != expected or body.get('admin') is not False
+                        or body.get('displayname') != 'Alice'):
                     return httpx.Response(403, json={})
+                if body.get('username') == 'existing':
+                    return httpx.Response(400, json={'errcode': 'M_USER_IN_USE', 'error': 'User already exists'})
                 return httpx.Response(200, json={'access_token': 'must-not-leak'})
             return httpx.Response(404, json={})
 
@@ -61,6 +73,11 @@ class PublicSignupContract(unittest.TestCase):
         self.assertEqual(response.json(), {'ok': True})
         self.assertNotIn('must-not-leak', response.text)
         self.assertEqual([request.method for request in self.requests], ['GET', 'POST'])
+
+
+    def test_duplicate_username_returns_conflict(self):
+        response = self.signup({'username': 'existing'})
+        self.assertEqual(response.status_code, 409, response.text)
 
     def test_old_desktop_invite_field_is_accepted_but_ignored(self):
         for legacy_value in ('', 'an-old-code', 'a-wrong-code'):

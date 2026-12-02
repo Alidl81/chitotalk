@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import time
@@ -37,6 +38,7 @@ TURN_DOMAIN = os.getenv('TURN_DOMAIN', '')
 TURN_TLS_PORT = int(os.getenv('TURN_TLS_PORT', '5349'))
 
 app = FastAPI(title='ChitoTalk voice authorization', docs_url=None, redoc_url=None, openapi_url=None)
+logger = logging.getLogger('chitotalk.signup')
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -376,45 +378,81 @@ def health():
 
 @app.post('/api/auth/register', status_code=201)
 async def register(data: SignupRequest):
-    # Public signup: no invitation code is required. Synapse alone stores password
-    # hashes; the registration shared secret stays server-side. The optional legacy
-    # invite_code field is accepted for older desktop clients but is never checked.
+    # Public signup uses Synapse's registration shared secret only on the server.
+    # No invitation code is required; old desktop invite_code values are ignored.
     try:
         password_bytes = data.password.encode('utf-8')
     except UnicodeError:
-        raise HTTPException(422,'Invalid request')
+        raise HTTPException(422, 'Invalid request')
     if not re.fullmatch(r'[a-z][a-z0-9._-]{2,23}', data.username):
-        raise HTTPException(422,'Invalid request')
-    name=data.display_name.strip()
+        raise HTTPException(422, 'Invalid request')
+    name = data.display_name.strip()
     if not name or any(ord(c) < 32 or ord(c) == 127 for c in name):
-        raise HTTPException(422,'Invalid request')
+        raise HTTPException(422, 'Invalid request')
     if '\x00' in data.password or len(password_bytes) > 512:
-        raise HTTPException(422,'Invalid request')
+        raise HTTPException(422, 'Invalid request')
+
     transport = getattr(app.state, 'matrix_transport', None)
     try:
-        async with httpx.AsyncClient(base_url=MATRIX_BASE, timeout=10,
-                                     follow_redirects=False, transport=transport,
-                                     trust_env=False) as client:
-            result=await client.get('/_synapse/admin/v1/register')
-            if result.status_code != 200:
-                raise HTTPException(503,'Registration unavailable')
-            nonce_data=result.json()
-            nonce=nonce_data.get('nonce') if isinstance(nonce_data,dict) else None
-            if not isinstance(nonce,str) or not nonce or len(nonce)>512 or '\x00' in nonce:
-                raise HTTPException(503,'Registration unavailable')
-            message=(nonce+'\x00'+data.username+'\x00'+data.password+'\x00notadmin').encode('utf-8')
-            mac=hmac.new(REGISTRATION_SECRET.encode('utf-8'), message, hashlib.sha1).hexdigest()
-            result=await client.post('/_synapse/admin/v1/register',json={
-                'nonce':nonce,'username':data.username,'displayname':name,
-                'password':data.password,'admin':False,'mac':mac,
+        async with httpx.AsyncClient(
+            base_url=MATRIX_BASE,
+            timeout=10,
+            follow_redirects=False,
+            transport=transport,
+            trust_env=False,
+        ) as client:
+            nonce_response = await client.get('/_synapse/admin/v1/register')
+            if nonce_response.status_code != 200:
+                logger.warning(
+                    'Synapse registration nonce endpoint returned HTTP %s',
+                    nonce_response.status_code,
+                )
+                raise HTTPException(503, 'Registration service is temporarily unavailable')
+            nonce_data = nonce_response.json()
+            nonce = nonce_data.get('nonce') if isinstance(nonce_data, dict) else None
+            if not isinstance(nonce, str) or not nonce or len(nonce) > 512 or '\x00' in nonce:
+                logger.warning('Synapse returned an invalid registration nonce')
+                raise HTTPException(503, 'Registration service is temporarily unavailable')
+
+            message = (nonce + '\x00' + data.username + '\x00' + data.password + '\x00notadmin').encode('utf-8')
+            mac = hmac.new(REGISTRATION_SECRET.encode('utf-8'), message, hashlib.sha1).hexdigest()
+            result = await client.post('/_synapse/admin/v1/register', json={
+                'nonce': nonce,
+                'username': data.username,
+                'displayname': name,
+                'password': data.password,
+                'admin': False,
+                'mac': mac,
             })
-            # Synapse can return a fresh access token; do not forward its body.
-            if result.status_code in (400, 409):
-                raise HTTPException(409,'Unable to register')
+
             if result.status_code not in (200, 201):
-                raise HTTPException(503,'Registration unavailable')
-    except (httpx.RequestError, ValueError, TypeError, UnicodeError):
-        raise HTTPException(503,'Registration unavailable')
+                try:
+                    synapse_error = result.json()
+                except (ValueError, TypeError):
+                    synapse_error = {}
+                errcode = synapse_error.get('errcode') if isinstance(synapse_error, dict) else None
+
+                if errcode == 'M_USER_IN_USE':
+                    raise HTTPException(409, 'Username already exists')
+                if errcode == 'M_INVALID_USERNAME':
+                    raise HTTPException(422, 'Invalid username')
+                if errcode == 'M_INVALID_PASSWORD':
+                    raise HTTPException(422, 'Invalid password')
+                if result.status_code in (400, 409):
+                    logger.info('Synapse rejected signup with error code %s', errcode or 'unknown')
+                    raise HTTPException(409, 'Unable to register')
+
+                logger.warning('Synapse registration returned HTTP %s', result.status_code)
+                raise HTTPException(503, 'Registration service is temporarily unavailable')
+    except HTTPException:
+        raise
+    except httpx.RequestError as exc:
+        logger.warning('Synapse registration request failed (%s)', type(exc).__name__)
+        raise HTTPException(503, 'Registration service is temporarily unavailable')
+    except (ValueError, TypeError, UnicodeError) as exc:
+        logger.warning('Synapse registration response was invalid (%s)', type(exc).__name__)
+        raise HTTPException(503, 'Registration service is temporarily unavailable')
+
     return {'ok': True}
 
 @app.post('/api/voice/token')
