@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  AudioLines, Bell, Check, ChevronDown, CircleAlert, Headphones, LogOut,
+  AudioLines, Bell, Check, ChevronDown, CircleAlert, Hash, Headphones, LogOut,
   Menu, Mic, MicOff, MoreHorizontal, Plus, Radio, Settings, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { ClientEvent, RoomEvent } from 'matrix-js-sdk';
