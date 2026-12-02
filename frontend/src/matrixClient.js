@@ -68,7 +68,7 @@ export async function registerAccount({ username, displayName, password }) {
   if (!hasSecureAppContext()) throw new Error('برای ساخت حساب، اتصال امن HTTPS لازم است.');
   let response;
   try {
-    response = await fetchWithTimeout(\${SERVER_ORIGIN}/api/auth/register, {
+    response = await fetchWithTimeout(SERVER_ORIGIN + '/api/auth/register', {
       method: 'POST',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
