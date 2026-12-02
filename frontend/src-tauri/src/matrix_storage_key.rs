@@ -11,14 +11,18 @@ use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, CRYPTPROTECT_UI_FORBIDDEN,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, ReleaseMutex, WaitForSingleObject, INFINITE, WAIT_ABANDONED, WAIT_FAILED,
-    WAIT_OBJECT_0,
+    CreateMutexW, ReleaseMutex, WaitForSingleObject, INFINITE,
 };
 
 const STORAGE_KEY_BYTES: usize = 32;
 const MAX_PROTECTED_KEY_BYTES: u64 = 16 * 1024;
 const MUTEX_NAME: &str = r"Local\ir.chitoproject.chitotalk.matrix-storage-key.v1";
 const STORAGE_DIRECTORY: &str = "matrix-crypto";
+// windows-sys 0.61 no longer re-exports these wait-result constants from the
+// Threading module. They are stable Win32 values from WaitForSingleObject.
+const WAIT_OBJECT_0: u32 = 0x0000_0000;
+const WAIT_ABANDONED: u32 = 0x0000_0080;
+const WAIT_FAILED: u32 = 0xFFFF_FFFF;
 
 struct NamedMutex {
     handle: HANDLE,
