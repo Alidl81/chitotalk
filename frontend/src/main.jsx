@@ -877,7 +877,7 @@ function App() {
             {audioOutputs.length ? audioOutputs.map(device => <option key={device.id || device.label} value={device.id}>{device.label}</option>) : <option value="">بلندگویی شناسایی نشد</option>}
           </select>
           {deviceError && <p className="device-error" role="status">{deviceError}</p>}
-          <p className="device-help">برای شناسایی نام دستگاه‌ها، اجازه میکروفون را یک‌بار فعال کن. دسترسی فقط هنگام روشن‌کردن میکروفون درخواست می‌شود.</p>
+          <p className="device-help">برای شناسایی نام دستگاه‌ها، مجوز میکروفون هنگام ورود به اتاق درخواست می‌شود و ورود همیشه در حالت بی‌صدا شروع می‌شود.</p>
         </section>
 
         <section className="member-section">
