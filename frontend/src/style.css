@@ -75,6 +75,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   box-shadow: 0 28px 90px rgba(0,0,0,.3);
   animation: card-enter 360ms var(--ease-out) both;
 }
+.auth-loading-card { min-height: 240px; }
+.auth-loading { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 110px; color: var(--text-muted); }
+.auth-loading p { margin: 0; font-size: 13px; }
 .auth-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 30px; }
 .brand-symbol, .modal-icon {
   width: 42px; height: 42px; display: grid; place-items: center;

@@ -94,3 +94,13 @@ Each successful GitHub Actions run uploads:
 - `linux-desktop-x64`: Linux AppImage and DEB packages.
 
 Open the repository's **Actions** tab, select the successful **Build and test** run, and download the artifact for the target operating system. Artifacts are retained for 30 days. They are not automatically published as a GitHub Release.
+
+## Automatic VPS deployment from GitHub Actions
+
+The repository includes a `Deploy VPS` workflow. It runs only for `main` pushes after backend and frontend verification in that workflow pass. Configure these repository secrets once:
+
+- `CHITOTALK_VPS_HOST` with the VPS hostname or IPv4 address.
+- `CHITOTALK_VPS_USER` with a restricted SSH deployment user that can run `sudo` for Docker and `/opt/chitotalk-repo`.
+- `CHITOTALK_VPS_SSH_KEY` with the private key for that user.
+
+The remote checkout must point to `https://github.com/Alidl81/chitotalk.git`. Before rebuilding, the workflow confirms that `origin/main` equals the exact GitHub commit that triggered the run and that the checkout has no local changes. It then runs `deploy/upgrade-signup.sh`, preserving the existing state directory and Matrix data.

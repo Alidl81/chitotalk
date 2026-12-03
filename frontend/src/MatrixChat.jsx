@@ -5,13 +5,13 @@ import { openMatrixSession, registerAccount, sendChatMessage } from './matrixCli
 
 const USERNAME_PATTERN = '[a-z][a-z0-9._-]{2,23}';
 
-export function LoginScreen({ onSessionChange }) {
+export function LoginScreen({ onSessionChange, initialError = '' }) {
   const [mode, setMode] = useState('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [busy, setBusy] = useState(false);
 
   async function submit(event) {

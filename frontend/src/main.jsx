@@ -8,7 +8,7 @@ import { ClientEvent, RoomEvent } from 'matrix-js-sdk';
 import { MediaDeviceFailure, Room as LiveKitRoom, RoomEvent as LiveKitRoomEvent, Track } from 'livekit-client';
 import './style.css';
 import MatrixChat, { LoginScreen } from './MatrixChat.jsx';
-import { closeMatrixSession, createChatRoom, setMatrixPresence } from './matrixClient.js';
+import { closeMatrixSession, createChatRoom, matrixRoomId, restoreMatrixSession, setMatrixPresence } from './matrixClient.js';
 import { joinedRooms } from './matrixRooms.js';
 import Soundboard from './Soundboard.jsx';
 import VoiceBots from './VoiceBots.jsx';
@@ -39,6 +39,8 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
 
 function App() {
   const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState('');
   const [rooms, setRooms] = useState([]);
   const [selectedRoomId, setSelectedRoomId] = useState('');
   const [groupDialogOpen, setGroupDialogOpen] = useState(false);
@@ -82,6 +84,21 @@ function App() {
   const deafRef = useRef(false);
   const generationRef = useRef(0);
   const activeBotIdsRef = useRef([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    restoreMatrixSession((syncState) => {
+      if (cancelled) return;
+      if (syncState === 'ERROR') setAuthError('نشست قبلی دیگر معتبر نیست؛ دوباره وارد شو.');
+    }).then(session => {
+      if (!cancelled && session) setUser(session);
+    }).catch(error => {
+      if (!cancelled) setAuthError(error?.message || 'بازیابی نشست قبلی انجام نشد؛ دوباره وارد شو.');
+    }).finally(() => {
+      if (!cancelled) setAuthReady(true);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const selectedRoom = rooms.find(room => room.id === selectedRoomId) || null;
   const voiceRoom = rooms.find(room => room.id === voiceRoomId) || null;
@@ -389,6 +406,14 @@ function App() {
     setVoiceStatus('درخواست مجوز میکروفون…');
     const generation = ++generationRef.current;
     let nextRoom;
+    const targetMatrixRoomId = matrixRoomId(targetRoom.room || targetRoom);
+    if (!targetMatrixRoomId) {
+      setVoiceBusy(false);
+      setVoiceStatus('شناسهٔ گروه نامعتبر');
+      setVoiceError('شناسهٔ Matrix این گروه پیدا نشد. گروه را تازه‌سازی کن و دوباره تلاش کن.');
+      setVoicePanelOpen(true);
+      return;
+    }
 
     try {
       const microphone = await primeMicrophonePermission();
@@ -401,7 +426,7 @@ function App() {
           Authorization: `Bearer ${user.accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ room_id: targetRoom.id, display_name: displayName || handle }),
+        body: JSON.stringify({ room_id: targetMatrixRoomId, display_name: displayName || handle }),
       });
       const tokenData = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -421,8 +446,8 @@ function App() {
         },
       });
       roomRef.current = nextRoom;
-      setVoiceRoomId(targetRoom.id);
-      voiceRoomIdRef.current = targetRoom.id;
+      setVoiceRoomId(targetMatrixRoomId);
+      voiceRoomIdRef.current = targetMatrixRoomId;
       setVoiceRoomName(targetRoom.name);
 
       nextRoom.on(LiveKitRoomEvent.TrackSubscribed, (track) => {
@@ -708,7 +733,18 @@ function App() {
     return aName.localeCompare(bName, 'fa');
   });
 
-  if (!user) return <LoginScreen onSessionChange={setUser} />;
+  if (!authReady) {
+    return (
+      <main className="auth-screen" dir="rtl">
+        <section className="auth-card auth-loading-card" aria-live="polite">
+          <div className="auth-brand"><span className="brand-symbol"><AudioLines size={23} /></span><span className="brand-wordmark">Chito<span>Talk</span></span></div>
+          <div className="auth-loading"><span className="spinner" /><p>در حال بازیابی نشست و گفت‌وگوها…</p></div>
+        </section>
+      </main>
+    );
+  }
+
+  if (!user) return <LoginScreen onSessionChange={setUser} initialError={authError} />;
 
   return (
     <div className="app-shell" dir="rtl">
@@ -956,6 +992,12 @@ function App() {
       </div>}
     </div>
   );
+}
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(error => console.warn('ChitoTalk PWA registration failed', error));
+  }, { once: true });
 }
 
 class AppErrorBoundary extends React.Component {

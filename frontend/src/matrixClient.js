@@ -4,6 +4,10 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 const VOICE_ENCRYPTION_ALGORITHM = 'm.megolm.v1.aes-sha2';
 const SERVER_ORIGIN = (typeof __CHITOTALK_SERVER_ORIGIN__ === 'string' ? __CHITOTALK_SERVER_ORIGIN__ : '') || globalThis.location?.origin || '';
 const DEVICE_ID_STORAGE_KEY = 'chitotalk.matrix.deviceId.v1';
+const SESSION_STORAGE_KEY = 'chitotalk.matrix.session.v2';
+const SESSION_KEY_DATABASE = 'chitotalk-session-key-v1';
+const SESSION_KEY_STORE = 'keys';
+const SESSION_KEY_ID = 'default';
 
 function hasSecureAppContext() {
   if (globalThis.isSecureContext) return true;
@@ -32,6 +36,105 @@ function newDeviceId() {
   if (!globalThis.crypto?.getRandomValues) throw new Error('ساخت شناسهٔ امن دستگاه در این محیط ممکن نیست.');
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function base64ToBytes(value) {
+  const binary = atob(value);
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+function openSessionKeyDatabase() {
+  if (!globalThis.indexedDB) throw new Error('ذخیره‌سازی امن نشست در این محیط در دسترس نیست.');
+  return new Promise((resolve, reject) => {
+    const request = globalThis.indexedDB.open(SESSION_KEY_DATABASE, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(SESSION_KEY_STORE)) request.result.createObjectStore(SESSION_KEY_STORE);
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('باز کردن ذخیره‌سازی امن نشست ناموفق بود.'));
+  });
+}
+
+function sessionKeyTransaction(mode, operation) {
+  return openSessionKeyDatabase().then(db => new Promise((resolve, reject) => {
+    const transaction = db.transaction(SESSION_KEY_STORE, mode);
+    const store = transaction.objectStore(SESSION_KEY_STORE);
+    let request;
+    try { request = operation(store); } catch (error) { db.close(); reject(error); return; }
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('ذخیره‌سازی امن نشست ناموفق بود.'));
+    transaction.oncomplete = () => db.close();
+    transaction.onerror = () => { db.close(); reject(transaction.error || new Error('ذخیره‌سازی امن نشست ناموفق بود.')); };
+  }));
+}
+
+async function loadSessionEncryptionKey() {
+  let key = await sessionKeyTransaction('readonly', store => store.get(SESSION_KEY_ID));
+  if (key) return key;
+  key = await globalThis.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  await sessionKeyTransaction('readwrite', store => store.put(key, SESSION_KEY_ID));
+  return key;
+}
+
+async function encryptSessionSecret(secret) {
+  const key = await loadSessionEncryptionKey();
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const additionalData = new TextEncoder().encode(globalThis.location?.origin || SERVER_ORIGIN);
+  const plaintext = new TextEncoder().encode(JSON.stringify(secret));
+  const ciphertext = await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, plaintext);
+  return { iv: bytesToBase64(iv), ciphertext: bytesToBase64(new Uint8Array(ciphertext)) };
+}
+
+async function decryptSessionSecret(encrypted) {
+  if (!encrypted?.iv || !encrypted?.ciphertext) throw new Error('نشست ذخیره‌شده معتبر نیست.');
+  const key = await loadSessionEncryptionKey();
+  const additionalData = new TextEncoder().encode(globalThis.location?.origin || SERVER_ORIGIN);
+  const plaintext = await globalThis.crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: base64ToBytes(encrypted.iv), additionalData },
+    key,
+    base64ToBytes(encrypted.ciphertext),
+  );
+  return JSON.parse(new TextDecoder().decode(plaintext));
+}
+
+function readStoredSession() {
+  try {
+    const raw = globalThis.localStorage?.getItem(SESSION_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearStoredSession() {
+  try { globalThis.localStorage?.removeItem(SESSION_STORAGE_KEY); } catch { /* Storage can be disabled by the browser. */ }
+}
+
+async function persistSession(session, password) {
+  const encrypted = await encryptSessionSecret({
+    accessToken: session.accessToken,
+    // Older Matrix stores use the account password as their storage key. Keep
+    // it encrypted with a device-local non-extractable key for reload restore.
+    cryptoStoragePassword: isWindowsTauriRuntime() ? null : password,
+  });
+  const record = {
+    version: 2,
+    userId: session.userId,
+    deviceId: session.deviceId,
+    cryptoDatabasePrefix: session.cryptoDatabasePrefix,
+    encrypted,
+  };
+  try {
+    globalThis.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(record));
+  } catch {
+    throw new Error('ذخیرهٔ نشست روی این دستگاه ممکن نیست.');
+  }
 }
 
 function stableDeviceId() {
@@ -78,8 +181,39 @@ async function cryptoStoreKeyOptions(password, databasePrefix) {
 
 export function normalizeUsername(username) { return String(username || '').trim().toLowerCase(); }
 
-// Tokens, the Matrix password, and the optional storage password are held only
-// for the current page/session. Rust crypto keeps room keys in IndexedDB.
+export function matrixRoomId(roomLike) {
+  const value = typeof roomLike === 'string'
+    ? roomLike
+    : roomLike?.roomId || roomLike?.room?.roomId || roomLike?.id || '';
+  const roomId = String(value).trim();
+  return /^![^\s:]+:[^\s]+$/.test(roomId) ? roomId : '';
+}
+
+async function initializeMatrixClient({ accessToken, userId, deviceId, cryptoDatabasePrefix, cryptoStoragePassword }, onUpdate) {
+  const client = createClient({ baseUrl: SERVER_ORIGIN, accessToken, userId, deviceId });
+  try {
+    await client.initRustCrypto({
+      useIndexedDB: true,
+      cryptoDatabasePrefix,
+      ...(await cryptoStoreKeyOptions(cryptoStoragePassword, cryptoDatabasePrefix)),
+    });
+    const crypto = client.getCrypto?.();
+    if (!crypto) throw new Error('راه‌اندازی رمزگذاری Matrix ناموفق بود.');
+
+    client.on(ClientEvent.Sync, onUpdate);
+    client.on(RoomEvent.Timeline, onUpdate);
+    client.on(MatrixEventEvent.Decrypted, onUpdate);
+    await client.startClient({ initialSyncLimit: 30 });
+    return client;
+  } catch (error) {
+    try { client.stopClient(); } catch { /* The client may not have started. */ }
+    throw error;
+  }
+}
+
+// The access token is encrypted in a device-local IndexedDB key. The Rust
+// crypto store keeps its existing password/Windows DPAPI protection, so a
+// reload can restore the account without replacing older room keys.
 export async function openMatrixSession(user, password, onUpdate = () => {}) {
   requireCryptoEnvironment();
   const deviceId = stableDeviceId();
@@ -92,38 +226,47 @@ export async function openMatrixSession(user, password, onUpdate = () => {}) {
     initial_device_display_name: /Tauri/i.test(globalThis.navigator?.userAgent || '') ? 'ChitoTalk Desktop' : 'ChitoTalk Web',
   });
   const serverDeviceId = login.device_id || deviceId;
-  const client = createClient({
-    baseUrl: SERVER_ORIGIN,
+  const databasePrefix = cryptoDatabasePrefix(login.user_id, serverDeviceId);
+  const session = {
     accessToken: login.access_token,
     userId: login.user_id,
     deviceId: serverDeviceId,
-  });
-  const databasePrefix = cryptoDatabasePrefix(login.user_id, serverDeviceId);
-  try {
-    await client.initRustCrypto({
-      useIndexedDB: true,
-      cryptoDatabasePrefix: databasePrefix,
-      ...(await cryptoStoreKeyOptions(password, databasePrefix)),
-    });
-    const crypto = client.getCrypto?.();
-    if (!crypto) throw new Error('راه‌اندازی رمزگذاری Matrix ناموفق بود.');
+    cryptoDatabasePrefix: databasePrefix,
+    cryptoReady: true,
+  };
+  session.client = await initializeMatrixClient({ ...session, cryptoStoragePassword: password }, onUpdate);
+  try { await persistSession(session, password); } catch { /* Login remains usable if storage is unavailable. */ }
+  return session;
+}
 
-    client.on(ClientEvent.Sync, onUpdate);
-    client.on(RoomEvent.Timeline, onUpdate);
-    client.on(MatrixEventEvent.Decrypted, onUpdate);
-    await client.startClient({ initialSyncLimit: 30 });
-    return {
-      client,
-      accessToken: login.access_token,
-      userId: login.user_id,
-      deviceId: serverDeviceId,
-      cryptoDatabasePrefix: databasePrefix,
-      cryptoReady: true,
-    };
+export async function restoreMatrixSession(onUpdate = () => {}) {
+  requireCryptoEnvironment();
+  const stored = readStoredSession();
+  if (!stored || stored.version !== 2 || !stored.userId || !stored.deviceId || !stored.cryptoDatabasePrefix) return null;
+  let secret;
+  try {
+    secret = await decryptSessionSecret(stored.encrypted);
+  } catch {
+    clearStoredSession();
+    throw new Error('نشست ذخیره‌شده قابل بازیابی نیست؛ دوباره وارد شو.');
+  }
+  if (!secret?.accessToken || (!isWindowsTauriRuntime() && !secret.cryptoStoragePassword)) {
+    clearStoredSession();
+    throw new Error('نشست ذخیره‌شده ناقص است؛ دوباره وارد شو.');
+  }
+  const session = {
+    accessToken: secret.accessToken,
+    userId: stored.userId,
+    deviceId: stored.deviceId,
+    cryptoDatabasePrefix: stored.cryptoDatabasePrefix,
+    cryptoReady: true,
+  };
+  try {
+    session.client = await initializeMatrixClient({ ...session, cryptoStoragePassword: secret.cryptoStoragePassword }, onUpdate);
+    return session;
   } catch (error) {
-    try { client.stopClient(); } catch { /* The client may not have started. */ }
-    try { await client.logout(); } catch { /* The local session is gone. */ }
-    throw error;
+    clearStoredSession();
+    throw new Error(error?.message || 'نشست قبلی منقضی شده است؛ دوباره وارد شو.');
   }
 }
 
@@ -197,11 +340,15 @@ export async function setMatrixPresence(session, presence) {
 }
 
 export async function closeMatrixSession(session) {
-  if (!session?.client || session.closed) return;
+  if (!session?.client || session.closed) {
+    clearStoredSession();
+    return;
+  }
   session.closed = true;
   try { await setMatrixPresence(session, 'offline'); } catch { /* Best effort on logout. */ }
   session.client.stopClient();
   try { await session.client.logout(); } catch { /* The local session is gone. */ }
+  clearStoredSession();
 }
 
 export async function createChatRoom(client, name, invitee) {

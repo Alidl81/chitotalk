@@ -1,0 +1,78 @@
+name: Deploy VPS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chitotalk-vps-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy verified main to VPS
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+
+      - name: Run backend authorization tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend tests and web build
+        working-directory: frontend
+        run: npm test && npm run build
+
+      - name: Configure SSH
+        env:
+          VPS_HOST: ${{ secrets.CHITOTALK_VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.CHITOTALK_VPS_SSH_KEY }}
+        run: |
+          test -n "$VPS_HOST"
+          test -n "$VPS_SSH_KEY"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/chitotalk_vps"
+          chmod 600 "$HOME/.ssh/chitotalk_vps"
+          ssh-keyscan -H "$VPS_HOST" > "$HOME/.ssh/known_hosts"
+
+      - name: Update VPS from the verified commit
+        env:
+          VPS_HOST: ${{ secrets.CHITOTALK_VPS_HOST }}
+          VPS_USER: ${{ secrets.CHITOTALK_VPS_USER }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          test -n "$VPS_USER"
+          ssh -i "$HOME/.ssh/chitotalk_vps" -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            "CHITOTALK_EXPECTED_SHA='$COMMIT_SHA' bash -s" <<'REMOTE'
+          set -Eeuo pipefail
+          cd /opt/chitotalk-repo
+          git fetch --prune origin main
+          test "$(git rev-parse origin/main)" = "$CHITOTALK_EXPECTED_SHA"
+          test -z "$(git status --porcelain)"
+          git checkout main
+          git reset --hard "$CHITOTALK_EXPECTED_SHA"
+          bash deploy/upgrade-signup.sh
+          REMOTE
