@@ -97,7 +97,7 @@ Open the repository's **Actions** tab, select the successful **Build and test** 
 
 ## Automatic VPS deployment from GitHub Actions
 
-The repository includes a `Deploy VPS` workflow. It runs only for `main` pushes after backend and frontend verification in that workflow pass. Configure these repository secrets once:
+The repository includes a `Deploy VPS` workflow. It runs only for `main` pushes after backend and frontend verification in that workflow pass. Set the repository variable `CHITOTALK_VPS_DEPLOY_ENABLED` to `true`, then configure these repository secrets once:
 
 - `CHITOTALK_VPS_HOST` with the VPS hostname or IPv4 address.
 - `CHITOTALK_VPS_USER` with a restricted SSH deployment user that can run `sudo` for Docker and `/opt/chitotalk-repo`.

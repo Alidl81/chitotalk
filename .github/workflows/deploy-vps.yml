@@ -15,6 +15,7 @@ concurrency:
 jobs:
   deploy:
     name: Deploy verified main to VPS
+    if: ${{ vars.CHITOTALK_VPS_DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Check out source
