@@ -70,10 +70,10 @@ jobs:
             "CHITOTALK_EXPECTED_SHA='$COMMIT_SHA' bash -s" <<'REMOTE'
           set -Eeuo pipefail
           cd /opt/chitotalk-repo
-          git fetch --prune origin main
-          test "$(git rev-parse origin/main)" = "$CHITOTALK_EXPECTED_SHA"
-          test -z "$(git status --porcelain)"
-          git checkout main
-          git reset --hard "$CHITOTALK_EXPECTED_SHA"
-          bash deploy/upgrade-signup.sh
+          sudo -n git fetch --prune origin main
+          test "$(sudo -n git rev-parse origin/main)" = "$CHITOTALK_EXPECTED_SHA"
+          test -z "$(sudo -n git status --porcelain)"
+          sudo -n git checkout main
+          sudo -n git reset --hard "$CHITOTALK_EXPECTED_SHA"
+          sudo -n bash deploy/upgrade-signup.sh
           REMOTE
