@@ -74,6 +74,15 @@ class MatrixVoiceContract(unittest.TestCase):
                 self.assertEqual(r.status_code,expected,r.text)
                 self.assertNotIn('token',r.json())
 
+    def test_domainless_matrix_room_id_keeps_membership_checks(self):
+        room = '!Rqnc-F-dvnEYJTyHq_iKxU2bZ1CI92-kuZq3a5lr5Zg'
+        response = self.issue(room=room)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(room, self.requests[1].url.path)
+        self.mode = 'not_member'
+        self.assertEqual(self.issue(room=room).status_code, 403)
+        self.assertEqual(self.issue(room='!invalid-room-hash').status_code, 422)
+
     def test_linux_tauri_cors_preflight_is_allowed(self):
         response = self.client.options(
             '/api/voice/token',

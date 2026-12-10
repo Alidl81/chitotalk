@@ -71,9 +71,28 @@ jobs:
           PY
       - name: Build ARM64 debug APK
         run: npm run tauri -- android build --ci --target aarch64 --debug --apk
+      - name: Verify and collect the debug APK
+        run: |
+          root=src-tauri/gen/android/app/build/outputs
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          debug=$(find "$root/apk" -type f -path '*/debug/*.apk' -print -quit)
+          test -f "$debug"
+          out="$RUNNER_TEMP/chitotalk-packages"
+          mkdir -p "$out"
+          "$build_tools/apksigner" verify "$debug"
+          "$build_tools/aapt" dump badging "$debug" > "$out/debug-badging.txt"
+          grep -q "package: name='ir.chitoproject.chitotalk'" "$out/debug-badging.txt"
+          grep -q "uses-permission: name='android.permission.RECORD_AUDIO'" "$out/debug-badging.txt"
+          cp "$debug" "$out/chitotalk-arm64-debug.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: chitotalk-android-debug-apk
+          path: ${{ runner.temp }}/chitotalk-packages/*-debug.apk
+          if-no-files-found: error
+          retention-days: 30
       - name: Build ARM64 release APK and AAB
         run: npm run tauri -- android build --ci --target aarch64 --apk --aab
-      - name: Verify and collect packages
+      - name: Verify and collect release packages
         env:
           KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.CHITOTALK_ANDROID_KEYSTORE_BASE64 || '' }}
           STORE_PASSWORD: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.CHITOTALK_ANDROID_STORE_PASSWORD || '' }}
@@ -82,17 +101,11 @@ jobs:
         run: |
           root=src-tauri/gen/android/app/build/outputs
           build_tools="$ANDROID_HOME/build-tools/36.0.0"
-          debug=$(find "$root/apk" -type f -path '*/debug/*.apk' -print -quit)
           release=$(find "$root/apk" -type f -path '*/release/*.apk' -print -quit)
-          bundle=$(find "$root/bundle" -type f -path '*/release/*.aab' -print -quit)
-          test -f "$debug" && test -f "$release" && test -f "$bundle"
-          mkdir -p "$RUNNER_TEMP/chitotalk-packages"
+          bundle=$(find "$root/bundle" -type f -iname '*release*.aab' -print -quit)
+          test -f "$release"
+          test -f "$bundle"
           out="$RUNNER_TEMP/chitotalk-packages"
-          "$build_tools/apksigner" verify "$debug"
-          "$build_tools/aapt" dump badging "$debug" > "$out/debug-badging.txt"
-          grep -q "package: name='ir.chitoproject.chitotalk'" "$out/debug-badging.txt"
-          grep -q "uses-permission: name='android.permission.RECORD_AUDIO'" "$out/debug-badging.txt"
-          cp "$debug" "$out/chitotalk-arm64-debug.apk"
           unzip -tq "$bundle"
           if [[ -z "$KEYSTORE_BASE64" ]]; then
             cp "$release" "$out/chitotalk-arm64-release-unsigned.apk"
@@ -112,12 +125,6 @@ jobs:
               -signedjar "$out/chitotalk-arm64-release.aab" "$bundle" "$KEY_ALIAS"
             jarsigner -verify "$out/chitotalk-arm64-release.aab"
           fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: chitotalk-android-debug-apk
-          path: ${{ runner.temp }}/chitotalk-packages/*-debug.apk
-          if-no-files-found: error
-          retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: chitotalk-android-release-apk

@@ -287,7 +287,7 @@ async def authorize_matrix_room(room_id, authorization):
     token = authorization[7:]
     if not token or len(token)>4096 or any(c.isspace() for c in token):
         raise HTTPException(401,'Invalid access token')
-    if not room_id.startswith('!') or ':' not in room_id or any(ord(c)<33 for c in room_id):
+    if not re.fullmatch(r'!(?:[A-Za-z0-9_-]{43}|[^:\s]+:[^\s]+)', room_id) or any(ord(c) < 33 for c in room_id):
         raise HTTPException(422,'Invalid Matrix room ID')
     headers={'Authorization':'Bearer '+token}
     room_path=quote(room_id, safe='')
