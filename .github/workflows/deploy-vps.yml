@@ -3,6 +3,11 @@ name: Deploy VPS
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '.github/workflows/android.yml'
+      - '.github/workflows/deploy-vps.yml'
+      - 'frontend/src-tauri/**'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:

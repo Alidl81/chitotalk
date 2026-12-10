@@ -1,0 +1,129 @@
+name: Android packages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: frontend
+    env:
+      VITE_CHITOTALK_SERVER_ORIGIN: https://chitoproject.ir:10443
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Install locked web dependencies
+        run: npm ci
+      - name: Generate the Android project with the pinned Tauri CLI
+        run: |
+          npm run tauri -- android init --ci --skip-targets-install
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          path = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          android = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", android)
+          tree = ET.parse(path)
+          manifest = tree.getroot()
+          key = f"{{{android}}}name"
+          if not any(node.get(key) == "android.permission.RECORD_AUDIO" for node in manifest.findall("uses-permission")):
+              manifest.insert(0, ET.Element("uses-permission", {key: "android.permission.RECORD_AUDIO"}))
+          tree.write(path, encoding="utf-8", xml_declaration=True)
+          PY
+      - name: Build ARM64 debug APK
+        run: npm run tauri -- android build --ci --target aarch64 --debug --apk
+      - name: Build ARM64 release APK and AAB
+        run: npm run tauri -- android build --ci --target aarch64 --apk --aab
+      - name: Verify and collect packages
+        env:
+          KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.CHITOTALK_ANDROID_KEYSTORE_BASE64 || '' }}
+          STORE_PASSWORD: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.CHITOTALK_ANDROID_STORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.CHITOTALK_ANDROID_KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.CHITOTALK_ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          root=src-tauri/gen/android/app/build/outputs
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          debug=$(find "$root/apk" -type f -path '*/debug/*.apk' -print -quit)
+          release=$(find "$root/apk" -type f -path '*/release/*.apk' -print -quit)
+          bundle=$(find "$root/bundle" -type f -path '*/release/*.aab' -print -quit)
+          test -f "$debug" && test -f "$release" && test -f "$bundle"
+          mkdir -p "$RUNNER_TEMP/chitotalk-packages"
+          out="$RUNNER_TEMP/chitotalk-packages"
+          "$build_tools/apksigner" verify "$debug"
+          "$build_tools/aapt" dump badging "$debug" > "$out/debug-badging.txt"
+          grep -q "package: name='ir.chitoproject.chitotalk'" "$out/debug-badging.txt"
+          grep -q "uses-permission: name='android.permission.RECORD_AUDIO'" "$out/debug-badging.txt"
+          cp "$debug" "$out/chitotalk-arm64-debug.apk"
+          unzip -tq "$bundle"
+          if [[ -z "$KEYSTORE_BASE64" ]]; then
+            cp "$release" "$out/chitotalk-arm64-release-unsigned.apk"
+            cp "$bundle" "$out/chitotalk-arm64-release-unsigned.aab"
+          else
+            test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+            umask 077
+            keystore=$(mktemp "$RUNNER_TEMP/chitotalk-signing.XXXXXX")
+            trap 'rm -f -- "$keystore"' EXIT
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            "$build_tools/zipalign" -P 16 -f 4 "$release" "$RUNNER_TEMP/chito-aligned.apk"
+            "$build_tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+              --out "$out/chitotalk-arm64-release.apk" "$RUNNER_TEMP/chito-aligned.apk"
+            "$build_tools/apksigner" verify "$out/chitotalk-arm64-release.apk"
+            jarsigner -keystore "$keystore" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
+              -signedjar "$out/chitotalk-arm64-release.aab" "$bundle" "$KEY_ALIAS"
+            jarsigner -verify "$out/chitotalk-arm64-release.aab"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: chitotalk-android-debug-apk
+          path: ${{ runner.temp }}/chitotalk-packages/*-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: chitotalk-android-release-apk
+          path: ${{ runner.temp }}/chitotalk-packages/*-release*.apk
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: chitotalk-android-aab
+          path: ${{ runner.temp }}/chitotalk-packages/*.aab
+          if-no-files-found: error
+          retention-days: 30
